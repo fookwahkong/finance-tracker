@@ -81,7 +81,7 @@ describe("Travel", () => {
 
   it("switches to the Day Summary subtab", async () => {
     renderTravel();
-    fireEvent.click(await screen.findByRole("button", { name: "Day Summary" }));
+    fireEvent.click(await screen.findByRole("tab", { name: "Day Summary" }));
 
     expect(await screen.findByText(/Day 1 · Tue 18 Aug/)).toBeInTheDocument();
     expect(screen.getByText("Spending by category")).toBeInTheDocument();
