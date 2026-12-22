@@ -3,8 +3,9 @@ import { createPortal } from "react-dom";
 import {
   getSubscriptions, createSubscription, updateSubscription, deleteSubscription,
 } from "../api/client";
+import { getSubscriptionReconciliation } from "../api/accounts";
 import { CATEGORIES, emojiFor } from "../lib/categories";
-import { money } from "../lib/format";
+import { currentMonth, money, signed } from "../lib/format";
 import { useModalFocus } from "../hooks/useModalFocus";
 import ConfirmDialog from "./ConfirmDialog";
 
@@ -20,8 +21,27 @@ const ordinal = (n) => {
   return n + (s[(v - 20) % 10] || s[v] || s[0]);
 };
 
+function ReconcileBadge({ entry }) {
+  if (!entry) return null;
+  if (entry.status === "paid" || entry.status === "received") {
+    return <span className="status-badge status-on">{entry.status === "paid" ? "Paid" : "Received"}</span>;
+  }
+  if (entry.status === "price_changed") {
+    return (
+      <span className="status-badge status-watch tnum">
+        Price {signed(entry.amount_delta)}
+      </span>
+    );
+  }
+  if (entry.status === "overdue") {
+    return <span className="status-badge status-over">Unmatched</span>;
+  }
+  return null;
+}
+
 export default function UpcomingBills() {
   const [subs, setSubs] = useState([]);
+  const [reconcileById, setReconcileById] = useState({});
   const [loading, setLoading] = useState(true);
   const [open, setOpen] = useState(false);
   const [editingId, setEditingId] = useState(null);
@@ -40,6 +60,13 @@ export default function UpcomingBills() {
       .then(setSubs)
       .catch(() => setSubs([]))
       .finally(() => setLoading(false));
+    getSubscriptionReconciliation(currentMonth())
+      .then((res) => {
+        const map = {};
+        for (const item of res?.items || []) map[item.subscription_id] = item;
+        setReconcileById(map);
+      })
+      .catch(() => setReconcileById({}));
   }
   useEffect(() => { load(); }, []);
 
@@ -147,6 +174,7 @@ export default function UpcomingBills() {
       ) : (
         subs.map((s) => {
           const isIncome = s.type === "income";
+          const rec = reconcileById[s.id];
           return (
             <div className="row" key={s.id}>
               <div className="row-ico" style={{ background: isIncome ? "var(--green-soft)" : "var(--teal-soft)" }} aria-hidden="true">
@@ -154,7 +182,10 @@ export default function UpcomingBills() {
               </div>
               <div style={{ minWidth: 0, flex: 1 }}>
                 <div className="row-name">{s.item}</div>
-                <div className="row-sub">Reloads on the {ordinal(s.day_of_month)} · {s.source.toUpperCase()}</div>
+                <div className="row-meta">
+                  <span className="row-sub">Reloads on the {ordinal(s.day_of_month)} · {s.source.toUpperCase()}</span>
+                  <ReconcileBadge entry={rec} />
+                </div>
               </div>
               <div className="row-name amount-cell" style={{ color: isIncome ? "var(--green)" : "var(--ink)" }}>
                 {isIncome ? "+" : "−"}{money(s.amount)}

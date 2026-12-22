@@ -1,3 +1,4 @@
+// @ts-check
 import { monthLabel } from "./format";
 
 // Six "YYYY-MM" strings ending with the current month, oldest first.
@@ -25,9 +26,11 @@ export function applyAdjustmentsToMonth(month, category, adjustments = []) {
 }
 
 // Spending (positive) and income totals per month for the given month keys.
+// Internal transfers (`tx_type === "transfer"`) are excluded from spending/income.
 export function monthlyTotals(transactions, months, adjustments = []) {
   const acc = Object.fromEntries(months.map((m) => [m, { spending: 0, income: 0 }]));
   for (const t of transactions) {
+    if (t.tx_type === "transfer") continue;
     const key = String(t.date || "").slice(0, 7);
     if (!acc[key]) continue;
     if (t.amount < 0) acc[key].spending += -t.amount;
@@ -51,12 +54,11 @@ function nextMonth(ym) {
 }
 
 // Map of "YYYY-MM" -> signed net flow (income - spending) for that month,
-// built in a single pass so the trace can look up many months in O(1) each
-// (cheap even with years of transactions). Memoize this on the transaction
-// list and reuse it across month selections.
+// built in a single pass so the trace can look up many months in O(1) each.
 export function netFlowMap(transactions) {
   const map = {};
   for (const t of transactions) {
+    if (t.tx_type === "transfer") continue;
     const key = String(t.date || "").slice(0, 7);
     if (!key) continue;
     map[key] = (map[key] || 0) + Number(t.amount);
@@ -97,6 +99,7 @@ export function categoryMonthlySeries(transactions, year, category, adjustments 
   const months = monthsOfYear(year);
   const acc = Object.fromEntries(months.map((m) => [m, 0]));
   for (const t of transactions) {
+    if (t.tx_type === "transfer") continue;
     if (t.amount >= 0) continue;
     const key = String(t.date || "").slice(0, 7);
     if (!(key in acc)) continue;
@@ -146,6 +149,50 @@ export function cashForMonth(anchors, flowMap, targetMonth) {
     cash += flowMap[cursor] || 0;
   }
   return cash;
+}
+
+// Build a monthly Net Worth history series using stored snapshots where present,
+// falling back to traced cash anchors for historical months, and live Net Worth
+// for the current month.
+export function buildNetWorthSeries({
+  snapshots = [],
+  anchors = [],
+  flowMap = {},
+  currentMonthKey,
+  currentNetWorth = null,
+}) {
+  const byMonth = new Map();
+  for (const s of snapshots) {
+    byMonth.set(s.month, {
+      month: s.month,
+      label: monthLabel(s.month).split(" ")[0],
+      netWorth: Number(s.net_worth_sgd),
+      source: "snapshot",
+    });
+  }
+  if (anchors.length > 0 && currentMonthKey) {
+    for (const m of lastSixMonths()) {
+      if (byMonth.has(m)) continue;
+      const traced = cashForMonth(anchors, flowMap, m);
+      if (traced != null) {
+        byMonth.set(m, {
+          month: m,
+          label: monthLabel(m).split(" ")[0],
+          netWorth: traced,
+          source: "anchor",
+        });
+      }
+    }
+  }
+  if (currentMonthKey && currentNetWorth != null) {
+    byMonth.set(currentMonthKey, {
+      month: currentMonthKey,
+      label: monthLabel(currentMonthKey).split(" ")[0],
+      netWorth: Number(currentNetWorth),
+      source: "live",
+    });
+  }
+  return [...byMonth.values()].sort((a, b) => (a.month < b.month ? -1 : 1));
 }
 
 // A calendar month as an inclusive {start, end} period, in the shape the

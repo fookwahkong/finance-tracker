@@ -1,7 +1,7 @@
 import { describe, it, expect } from "vitest";
 import {
   yearsInData, monthsOfYear, monthlyTotals, incomeSpendByMonth, categoryMonthlySeries,
-  categoryYearStats, budgetStatus,
+  categoryYearStats, budgetStatus, buildNetWorthSeries,
 } from "./aggregate";
 
 describe("monthsOfYear", () => {
@@ -134,5 +134,28 @@ describe("claim-aware aggregation", () => {
     const series = categoryMonthlySeries(tx, 2026, "Groceries", adj);
     const june = series.find((s) => s.month === "2026-06");
     expect(june.amount).toBe(25);
+  });
+
+  it("monthlyTotals excludes internal transfer transactions", () => {
+    const [row] = monthlyTotals([
+      { date: "2026-06-01", amount: -100, category: "Food", tx_type: "standard" },
+      { date: "2026-06-02", amount: -500, category: "Transfer", tx_type: "transfer" },
+    ], ["2026-06"]);
+    expect(row.spending).toBe(100);
+    expect(row.income).toBe(0);
+  });
+
+  it("buildNetWorthSeries uses snapshots for past months and live Net Worth for current month", () => {
+    const series = buildNetWorthSeries({
+      snapshots: [{ month: "2026-05", net_worth_sgd: 50000 }],
+      anchors: [],
+      flowMap: {},
+      currentMonthKey: "2026-06",
+      currentNetWorth: 54200,
+    });
+    expect(series.map((s) => [s.month, s.netWorth])).toEqual([
+      ["2026-05", 50000],
+      ["2026-06", 54200],
+    ]);
   });
 });

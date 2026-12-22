@@ -132,3 +132,43 @@ class TravelOverrideUpsert(BaseModel):
 class AgentChatRequest(BaseModel):
     message: str
     history: list[dict] = Field(default_factory=list)
+
+
+AccountType = Literal["cash", "investment", "asset", "credit_card", "loan"]
+
+
+class AccountCreate(BaseModel):
+    name: str
+    type: AccountType = "cash"
+    currency: str = "SGD"
+    reconciled_balance: float = 0.0
+    reconciled_date: Optional[Date] = None
+
+
+class AccountUpdate(BaseModel):
+    name: Optional[str] = None
+    type: Optional[AccountType] = None
+    currency: Optional[str] = None
+    reconciled_balance: Optional[float] = None
+    reconciled_date: Optional[Date] = None
+
+
+class AccountReconcile(BaseModel):
+    reconciled_balance: float
+    reconciled_date: Optional[Date] = None
+
+
+class TransferCreate(BaseModel):
+    date: Date
+    from_account_id: str
+    to_account_id: str
+    amount: float
+    note: Optional[str] = None
+
+
+class NetWorthSnapshotUpsert(BaseModel):
+    month: str
+    assets_sgd: float
+    liabilities_sgd: float = 0.0
+    investment_sgd: float = 0.0
+    net_worth_sgd: float

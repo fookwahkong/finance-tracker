@@ -15,6 +15,15 @@ vi.mock("../api/client", () => ({
   getSavings: vi.fn().mockResolvedValue({ goals: [], contributions: [] }),
   getFxRate: vi.fn().mockResolvedValue({ rate: 1.34, date: "2026-07-01" }),
 }));
+vi.mock("../api/accounts", () => ({
+  getAccounts: vi.fn().mockResolvedValue({ accounts: [], snapshots: [], migrated: false }),
+  getSubscriptionReconciliation: vi.fn().mockResolvedValue({ month: "2026-07", items: [] }),
+  createAccount: vi.fn(),
+  reconcileAccount: vi.fn(),
+  deleteAccount: vi.fn(),
+  createTransfer: vi.fn(),
+  upsertNetWorthSnapshot: vi.fn(),
+}));
 vi.mock("./Investments/hooks/usePortfolioValue", () => ({
   usePortfolioValue: () => ({ valueUsd: null, totals: null, loading: false }),
 }));

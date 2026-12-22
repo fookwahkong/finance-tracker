@@ -1,3 +1,4 @@
+// @ts-check
 export const BASE_CURRENCY = "SGD";
 export const BASE_SYMBOL = "S$";
 
