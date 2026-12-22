@@ -179,6 +179,7 @@ export default function Overview({
     const spend = {};
     const income = {};
     adjustedMonthTx.forEach((t) => {
+      if (t.tx_type === "transfer") return;
       const name = t.category || "Uncategorized";
       if (t.amount < 0) spend[name] = (spend[name] || 0) + (-t.amount);
       else if (t.amount > 0) income[name] = (income[name] || 0) + Number(t.amount);

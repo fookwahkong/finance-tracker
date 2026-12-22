@@ -8,6 +8,8 @@ def monthly_summary(transactions: list[dict]) -> dict:
     total_expenses = Decimal("0")
     breakdown_dec: dict[str, Decimal] = {}
     for t in transactions:
+        if t.get("tx_type") == "transfer":
+            continue
         amt = to_decimal(t["amount"])
         if amt > 0:
             total_income += amt
