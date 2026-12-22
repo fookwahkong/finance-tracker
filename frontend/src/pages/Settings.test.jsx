@@ -11,7 +11,15 @@ vi.mock("../api/client", () => ({
   getCategories: (...args) => getCategories(...args),
   createCategory: vi.fn(),
   deleteCategory: vi.fn(),
+  getTransactions: vi.fn().mockResolvedValue([]),
+  getBudgets: vi.fn().mockResolvedValue([]),
+  getSubscriptions: vi.fn().mockResolvedValue([]),
+  getSavings: vi.fn().mockResolvedValue({ profile: null, goals: [], contributions: [] }),
+  getNetWorth: vi.fn().mockResolvedValue([]),
 }));
+vi.mock("../api/claims", () => ({ getClaims: vi.fn().mockResolvedValue([]) }));
+vi.mock("../api/travel", () => ({ getTravelGroups: vi.fn().mockResolvedValue([]) }));
+vi.mock("../api/investments", () => ({ getInvestTransactions: vi.fn().mockResolvedValue([]) }));
 
 import Settings from "./Settings";
 

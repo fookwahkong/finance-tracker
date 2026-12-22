@@ -10,9 +10,9 @@ import { monthPeriod, yearsInData } from "../../lib/aggregate";
 import { applyClaimAdjustments, receivedTotal, variance, allocatedByCredit, claimCreatePayload, linksForClaims, participantBalance, participantsForClaim } from "../../lib/claims";
 import ClaimSplitDialog from "./ClaimSplitDialog";
 import ClaimRepaymentDialog from "./ClaimRepaymentDialog";
-import { dragPreviewPosition, useClaimDrag } from "../../hooks/useClaimDrag";
 import { useModalFocus } from "../../hooks/useModalFocus";
 import ConfirmDialog from "../../components/ConfirmDialog";
+import Toast from "../../components/Toast";
 
 const METHODS = [
   { value: "cash", label: "Cash" },
@@ -67,6 +67,7 @@ export default function Overview({
   const formDate = () => defaultDate || new Date().toISOString().slice(0, 10);
 
   const [catFilter, setCatFilter] = useState("all");
+  const [searchQuery, setSearchQuery] = useState("");
   const [form, setForm] = useState(() => ({ ...EMPTY_FORM, date: formDate() }));
   const [cnySgdRate, setCnySgdRate] = useState(null);
   const [adding, setAdding] = useState(false);
@@ -81,15 +82,14 @@ export default function Overview({
   const [repayment, setRepayment] = useState(null);
   const [repaymentSaving, setRepaymentSaving] = useState(false);
   const [repaymentError, setRepaymentError] = useState("");
-  const [dropTargetId, setDropTargetId] = useState(null);
   const [showAllOut, setShowAllOut] = useState(false);
   const [showAllIn, setShowAllIn] = useState(false);
   const [confirmAction, setConfirmAction] = useState(null);
   const [confirmBusy, setConfirmBusy] = useState(false);
   const [confirmError, setConfirmError] = useState("");
+  const [undoToast, setUndoToast] = useState(null);
   const txDialogRef = useRef(null);
   const txDateRef = useRef(null);
-  const { dragPreview, startDrag, moveDrag, endDrag } = useClaimDrag();
 
   // Live rate for the grey SGD preview under a CNY amount in the form —
   // fetched once, the first time the currency is switched to CNY.
@@ -157,11 +157,18 @@ export default function Overview({
     };
   }, [menuFor]);
 
-  const filtered = useMemo(() => (
-    catFilter === "all"
-      ? monthTx
-      : monthTx.filter((t) => (t.category || "Uncategorized") === catFilter)
-  ), [monthTx, catFilter]);
+  const normalizedQuery = searchQuery.trim().toLowerCase();
+  const isSearching = normalizedQuery.length > 0;
+
+  const filtered = useMemo(() => {
+    const base = isSearching ? transactions : monthTx;
+    return base.filter((t) => {
+      if (catFilter !== "all" && (t.category || "Uncategorized") !== catFilter) return false;
+      if (!isSearching) return true;
+      const haystack = `${t.item || ""} ${t.category || ""} ${t.source || ""} ${methodLabel(t.source)} ${t.date || ""}`.toLowerCase();
+      return haystack.includes(normalizedQuery);
+    });
+  }, [transactions, monthTx, catFilter, isSearching, normalizedQuery]);
 
   const catRows = useMemo(() => {
     // Money Out and Money In are computed independently per category, from
@@ -338,24 +345,26 @@ export default function Overview({
     });
   }
 
-  function openRepayment(claim, participant, creditId) {
-    if (!availableCredits.some((credit) => credit.id === creditId)) return;
-    setRepayment({ claim, participant, creditId });
+  function openRepaymentForPerson(claim, participant, debitDate) {
+    setRepayment({
+      claim,
+      participant,
+      claimMonth: String(debitDate || "").slice(0, 7),
+      claimDate: String(debitDate || "").slice(0, 10),
+    });
     setRepaymentError("");
   }
 
   function openRepaymentPicker(claim, people, debitDate) {
     if (people.length === 0) return;
-    setRepayment({ claim, participant: people[0], participants: people, claimMonth: String(debitDate || "").slice(0, 7) });
+    setRepayment({
+      claim,
+      participant: people[0],
+      participants: people,
+      claimMonth: String(debitDate || "").slice(0, 7),
+      claimDate: String(debitDate || "").slice(0, 10),
+    });
     setRepaymentError("");
-  }
-
-  function dropOnParticipant(event, claim, participant) {
-    event.preventDefault();
-    const creditId = event.dataTransfer.getData("text/credit-id");
-    setDropTargetId(null);
-    endDrag();
-    openRepayment(claim, participant, creditId);
   }
 
   async function submitRepayment(data) {
@@ -376,18 +385,42 @@ export default function Overview({
     }
   }
 
-  function handleDelete(id) {
+  function handleDelete(tx) {
     setConfirmError("");
+    const snapshot = {
+      date: String(tx.date || "").slice(0, 10),
+      item: tx.item,
+      category: tx.category || null,
+      source: tx.source || "cash",
+      currency: tx.currency || "SGD",
+      ...(tx.currency === "CNY" && tx.foreign_amount != null
+        ? { foreign_amount: Number(tx.foreign_amount) }
+        : { amount: Number(tx.amount) }),
+    };
     setConfirmAction({
       title: "Delete transaction?",
-      body: "This transaction will be permanently removed from your records. This cannot be undone.",
+      body: `Remove "${tx.item}" from your records? You can undo right after deleting.`,
       confirmLabel: "Delete",
       tone: "danger",
       run: async () => {
-        await deleteTransaction(id);
+        await deleteTransaction(tx.id);
         onChanged();
+        setUndoToast({ message: `Deleted "${tx.item}"`, snapshot });
       },
     });
+  }
+
+  async function undoDelete() {
+    if (!undoToast?.snapshot) return;
+    const snap = undoToast.snapshot;
+    setUndoToast(null);
+    try {
+      await createTransaction(snap);
+      onChanged();
+    } catch {
+      // If restore fails, let the user know subtly.
+      setUndoToast({ message: "Unable to restore transaction.", snapshot: null });
+    }
   }
 
   async function runConfirmedAction() {
@@ -429,6 +462,26 @@ export default function Overview({
       {/* Toolbar */}
       <div className="card" style={{ padding: "14px 18px" }}>
         <div style={{ display: "flex", alignItems: "center", gap: 12, flexWrap: "wrap" }}>
+          <div className="search-input-wrap">
+            <input
+              type="search"
+              className="input"
+              aria-label="Search transactions"
+              placeholder="Search all months (item, category, method)…"
+              value={searchQuery}
+              onChange={(e) => setSearchQuery(e.target.value)}
+            />
+            {searchQuery && (
+              <button
+                type="button"
+                className="search-clear"
+                aria-label="Clear search"
+                onClick={() => setSearchQuery("")}
+              >
+                ×
+              </button>
+            )}
+          </div>
           <div className="field" style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
             <label className="field-label" htmlFor="overview-cat-filter">Category</label>
             <select id="overview-cat-filter" className="select" style={{ width: "auto" }} value={catFilter} onChange={(e) => setCatFilter(e.target.value)}>
@@ -531,7 +584,7 @@ export default function Overview({
           <div className="skeleton skeleton-line" style={{ height: 44 }} />
           <div className="skeleton skeleton-line" style={{ height: 44 }} />
         </section>
-      ) : monthTx.length === 0 ? (
+      ) : !isSearching && monthTx.length === 0 ? (
         <section className="card">
           <div className="empty">
             <div className="empty-title">{emptyMessage}</div>
@@ -608,11 +661,19 @@ export default function Overview({
           {/* Transactions by date */}
           <section className="card">
             <div className="card-head">
-              <div className="card-title">Transactions by Date</div>
-              <span className="pill" style={{ marginLeft: "auto" }}>{activePeriod.label} · {catFilter === "all" ? "All categories" : catFilter}</span>
+              <div className="card-title">{isSearching ? "Search Results" : "Transactions by Date"}</div>
+              <span className="pill tnum" style={{ marginLeft: "auto" }}>
+                {isSearching
+                  ? `${filtered.length} match${filtered.length === 1 ? "" : "es"} across all months`
+                  : `${activePeriod.label} · ${catFilter === "all" ? "All categories" : catFilter}`}
+              </span>
             </div>
             {groups.length === 0 ? (
-              <div className="empty">No transactions. Add one with “+ New transaction”.</div>
+              <div className="empty">
+                {isSearching
+                  ? `No transactions match "${searchQuery.trim()}".`
+                  : "No transactions. Add one with “+ New transaction”."}
+              </div>
             ) : (
               groups.map((g) => (
                 <div key={g.date}>
@@ -627,19 +688,7 @@ export default function Overview({
                     const settled = claim?.status === "settled";
                     return (
                       <div key={t.id}>
-                        <div
-                          className="row"
-                          draggable={income && creditAllocated < t.amount}
-                          onDragStart={income && creditAllocated < t.amount ? (event) => startDrag(event, {
-                            ...t,
-                            available: Math.round((t.amount - creditAllocated) * 100) / 100,
-                          }) : undefined}
-                          onDrag={income ? moveDrag : undefined}
-                          onDragEnd={income ? () => {
-                            setDropTargetId(null);
-                            endDrag();
-                          } : undefined}
-                        >
+                        <div className="row">
                           <div className="row-ico" style={{ background: income ? "var(--green-soft)" : "var(--teal-soft)" }} aria-hidden="true">
                             {emojiFor(t.category)}
                           </div>
@@ -706,7 +755,7 @@ export default function Overview({
                                 {extraRowActions?.(t)?.map((action) => (
                                   <button type="button" role="menuitem" key={action.label} className="dd-item" onClick={(e) => { e.stopPropagation(); setMenuFor(null); action.onClick(t); }}>{action.label}</button>
                                 ))}
-                                <button type="button" role="menuitem" className="dd-item is-danger" onClick={(e) => { e.stopPropagation(); setMenuFor(null); handleDelete(t.id); }}>✕ Delete</button>
+                                <button type="button" role="menuitem" className="dd-item is-danger" onClick={(e) => { e.stopPropagation(); setMenuFor(null); handleDelete(t); }}>✕ Delete</button>
                               </div>
                             )}
                           </div>
@@ -726,7 +775,7 @@ export default function Overview({
                                 >
                                   {expandedClaims[claim.id] ? "▾" : "▸"}
                                 </button>
-                                {!settled && <span className="row-sub">Drag a repayment onto the person who paid you.</span>}
+                                {!settled && <span className="row-sub">Shared with {people.map((p) => p.name).join(", ")}</span>}
                                 <span className="claim-nest-actions">
                                   {!settled && <button type="button" className="btn btn-outline btn-sm" onClick={() => onSettle(claim.id)}>Close claim</button>}
                                   {settled && <button type="button" className="btn btn-ghost btn-sm" onClick={() => onReopen(claim.id)}>Reopen</button>}
@@ -736,21 +785,11 @@ export default function Overview({
                               </div>
                               {expandedClaims[claim.id] && people.map((participant) => {
                                 const balance = participantBalance(participant);
-                                const participantTargetId = `${claim.id}:${participant.id}`;
                                 return (
                                   <article
-                                    className={`claim-person claim-person-in-overview${dropTargetId === participantTargetId ? " is-drag-target" : ""}`}
+                                    className="claim-person claim-person-in-overview"
                                     aria-label={`${participant.name} repayment`}
                                     key={participant.id}
-                                    onDragOver={!settled ? (event) => event.preventDefault() : undefined}
-                                    onDragEnter={!settled ? (event) => {
-                                      event.preventDefault();
-                                      if (dragPreview) setDropTargetId(participantTargetId);
-                                    } : undefined}
-                                    onDragLeave={!settled ? (event) => {
-                                      if (!event.currentTarget.contains(event.relatedTarget)) setDropTargetId(null);
-                                    } : undefined}
-                                    onDrop={!settled ? (event) => dropOnParticipant(event, claim, participant) : undefined}
                                   >
                                     <div className="claim-person-head">
                                       <div className="split-avatar" aria-hidden="true">{participant.name.slice(0, 1).toUpperCase()}</div>
@@ -758,6 +797,16 @@ export default function Overview({
                                         <h3>{participant.name}</h3>
                                         <span>{Number(participant.sharePercent || 0).toFixed(2)}% of this expense</span>
                                       </div>
+                                      {!settled && (
+                                        <button
+                                          type="button"
+                                          className="btn btn-outline btn-sm"
+                                          style={{ marginLeft: "auto" }}
+                                          onClick={() => openRepaymentForPerson(claim, participant, t.date)}
+                                        >
+                                          Assign repayment
+                                        </button>
+                                      )}
                                     </div>
                                     <div className="claim-person-progress" role="progressbar" aria-label={`${participant.name} repayment progress`} aria-valuemin="0" aria-valuemax="100" aria-valuenow={Math.round(balance.progress * 100)}>
                                       <span style={{ width: `${balance.progress * 100}%` }} />
@@ -782,25 +831,6 @@ export default function Overview({
               ))
             )}
           </section>
-          {dragPreview && createPortal(
-            <div
-              className="claim-drag-preview"
-              data-testid="claim-drag-preview"
-              aria-hidden="true"
-              style={dragPreviewPosition(
-                dragPreview.x,
-                dragPreview.y,
-                window.innerWidth,
-                window.innerHeight,
-              )}
-            >
-              <span>Repayment</span>
-              <strong>{dragPreview.credit.item}</strong>
-              <small>{dragPreview.credit.date || "Credit transaction"}</small>
-              <b>{money(dragPreview.credit.available)}</b>
-            </div>,
-            document.body,
-          )}
           {repayment && (
             <ClaimRepaymentDialog
               credits={availableCredits}
@@ -808,6 +838,7 @@ export default function Overview({
               participant={repayment.participant}
               participants={repayment.participants}
               claimMonth={repayment.claimMonth}
+              claimDate={repayment.claimDate}
               years={years}
               saving={repaymentSaving}
               serverError={repaymentError}
@@ -828,6 +859,13 @@ export default function Overview({
         error={confirmError}
         onConfirm={runConfirmedAction}
         onCancel={() => { setConfirmAction(null); setConfirmError(""); }}
+      />
+
+      <Toast
+        message={undoToast?.message}
+        actionLabel={undoToast?.snapshot ? "Undo" : undefined}
+        onAction={undoDelete}
+        onDismiss={() => setUndoToast(null)}
       />
     </>
   );

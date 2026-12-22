@@ -1,9 +1,24 @@
 import { useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { getCategories, createCategory, deleteCategory } from "../api/client";
+import {
+  getCategories, createCategory, deleteCategory,
+  getTransactions, getBudgets, getSubscriptions, getSavings, getNetWorth,
+} from "../api/client";
+import { getClaims } from "../api/claims";
+import { getTravelGroups } from "../api/travel";
+import { getInvestTransactions } from "../api/investments";
 import { queryKeys } from "../api/queryKeys";
 import { useAuth } from "../auth/AuthContext";
 import ConfirmDialog from "../components/ConfirmDialog";
+
+function triggerDownload(blob, filename) {
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement("a");
+  a.href = url;
+  a.download = filename;
+  a.click();
+  URL.revokeObjectURL(url);
+}
 
 export default function Settings() {
   const { signOut } = useAuth();
@@ -18,6 +33,8 @@ export default function Settings() {
   const [pendingDelete, setPendingDelete] = useState(null);
   const [deleting, setDeleting] = useState(false);
   const [deleteError, setDeleteError] = useState("");
+  const [exporting, setExporting] = useState(false);
+  const [exportStatus, setExportStatus] = useState("");
 
   async function handleAdd(e) {
     e.preventDefault();
@@ -50,13 +67,90 @@ export default function Settings() {
     }
   }
 
+  async function exportAllJson() {
+    setExporting(true);
+    setExportStatus("");
+    try {
+      const results = await Promise.allSettled([
+        getTransactions(),
+        getCategories(),
+        getBudgets(),
+        getSubscriptions(),
+        getSavings(),
+        getNetWorth(),
+        getClaims(),
+        getTravelGroups(),
+        getInvestTransactions(),
+      ]);
+      const pick = (i, fallback) => (results[i].status === "fulfilled" ? results[i].value : fallback);
+      const snapshot = {
+        exported_at: new Date().toISOString(),
+        base_currency: "SGD",
+        transactions: pick(0, []),
+        categories: pick(1, []),
+        budgets: pick(2, []),
+        subscriptions: pick(3, []),
+        savings: pick(4, null),
+        net_worth: pick(5, []),
+        claims: pick(6, []),
+        travel_groups: pick(7, []),
+        invest_transactions: pick(8, []),
+      };
+      const stamp = new Date().toISOString().slice(0, 10);
+      triggerDownload(
+        new Blob([JSON.stringify(snapshot, null, 2)], { type: "application/json" }),
+        `finance-tracker-backup-${stamp}.json`
+      );
+      setExportStatus("Full backup downloaded.");
+    } catch {
+      setExportStatus("Unable to export backup right now.");
+    } finally {
+      setExporting(false);
+    }
+  }
+
+  async function exportAllCsv() {
+    setExporting(true);
+    setExportStatus("");
+    try {
+      const txs = await getTransactions();
+      const head = ["date", "item", "category", "amount_sgd", "currency", "foreign_amount", "source"];
+      const rows = (txs || []).map((t) =>
+        [t.date, t.item, t.category || "", t.amount, t.currency || "SGD", t.foreign_amount ?? "", t.source || ""]
+          .map((v) => `"${String(v).replace(/"/g, '""')}"`).join(",")
+      );
+      const stamp = new Date().toISOString().slice(0, 10);
+      triggerDownload(
+        new Blob([[head.join(","), ...rows].join("\n")], { type: "text/csv" }),
+        `finance-tracker-transactions-${stamp}.csv`
+      );
+      setExportStatus(`Exported ${rows.length} transactions as CSV.`);
+    } catch {
+      setExportStatus("Unable to export CSV right now.");
+    } finally {
+      setExporting(false);
+    }
+  }
+
   return (
     <>
       <section className="card" style={{ maxWidth: 560 }}>
-        <div className="card-head"><div className="card-title">Account</div></div>
-        <button type="button" className="btn btn-outline" onClick={signOut}>
-          Sign out
-        </button>
+        <div className="card-head"><div className="card-title">Account &amp; Data Export</div></div>
+        <p style={{ margin: "0 0 14px", fontSize: 13.5, color: "var(--muted)" }}>
+          Download a portable copy of your records anytime, or sign out of this device.
+        </p>
+        {exportStatus && <div className="form-ok" role="status">{exportStatus}</div>}
+        <div style={{ display: "flex", gap: 10, flexWrap: "wrap" }}>
+          <button type="button" className="btn btn-outline" onClick={exportAllJson} disabled={exporting}>
+            {exporting ? "Exporting…" : "Export full backup (JSON)"}
+          </button>
+          <button type="button" className="btn btn-outline" onClick={exportAllCsv} disabled={exporting}>
+            Export all transactions (CSV)
+          </button>
+          <button type="button" className="btn btn-danger" onClick={signOut}>
+            Sign out
+          </button>
+        </div>
       </section>
 
       <section className="card" style={{ maxWidth: 560 }}>

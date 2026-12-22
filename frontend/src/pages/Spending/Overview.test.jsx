@@ -1,4 +1,4 @@
-import { createEvent, fireEvent, render, screen, within } from "@testing-library/react";
+import { fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const apiMocks = vi.hoisted(() => ({
@@ -20,6 +20,7 @@ import Overview from "./Overview";
 const transactions = [
   { id: "debit-1", date: "2026-08-01", item: "Dinner", amount: -100, category: "Food & Drink" },
   { id: "credit-1", date: "2026-08-02", item: "Alex PayNow", amount: 50, category: "Others" },
+  { id: "prior-1", date: "2026-05-14", item: "Dentist checkup", amount: -180, category: "Personal" },
 ];
 const claims = [{
   id: "claim-1",
@@ -42,26 +43,26 @@ describe("Overview repayment assignment", () => {
 
   afterEach(() => vi.useRealTimers());
 
-  it("opens the in-app repayment dialog when a credit is dropped on a person", () => {
+  it("opens the repayment dialog with smart suggested matches from a participant card", () => {
     render(<Overview transactions={transactions} categories={[]} claims={claims} claimLinks={[]} onChanged={vi.fn()} reloadClaims={vi.fn()} />);
     fireEvent.click(screen.getByRole("button", { name: /toggle linked credits/i }));
 
     const alex = screen.getByRole("article", { name: /alex repayment/i });
-    const credit = screen.getByText("Alex PayNow").closest(".row");
-    const values = new Map();
-    const dataTransfer = {
-      setData: (type, value) => values.set(type, value),
-      getData: (type) => values.get(type) || "",
-      setDragImage: vi.fn(),
-    };
-    const dragStart = createEvent.dragStart(credit, { dataTransfer });
-    Object.defineProperties(dragStart, { clientX: { value: 120 }, clientY: { value: 120 } });
-    fireEvent(credit, dragStart);
-    fireEvent.dragEnter(alex);
-    fireEvent.drop(alex, { dataTransfer });
+    fireEvent.click(within(alex).getByRole("button", { name: /assign repayment/i }));
 
-    expect(screen.getByRole("dialog", { name: /assign repayment from alex/i })).toBeInTheDocument();
-    expect(within(screen.getByRole("dialog")).getByLabelText(/credit transaction/i)).toHaveValue("credit-1");
+    const dialog = screen.getByRole("dialog", { name: /assign repayment from alex/i });
+    expect(within(dialog).getByLabelText(/credit transaction/i)).toHaveValue("credit-1");
+    expect(within(dialog).getByText(/suggested/i)).toBeInTheDocument();
+  });
+
+  it("searches transactions across all months when typing in the global search box", () => {
+    render(<Overview transactions={transactions} categories={[]} claims={[]} claimLinks={[]} onChanged={vi.fn()} reloadClaims={vi.fn()} />);
+    expect(screen.queryByText("Dentist checkup")).not.toBeInTheDocument();
+
+    fireEvent.change(screen.getByLabelText(/search transactions/i), { target: { value: "dentist" } });
+
+    expect(screen.getByText("Dentist checkup")).toBeInTheDocument();
+    expect(screen.queryByText("Dinner")).not.toBeInTheDocument();
   });
 
   it("opens the repayment dialog with a person picker and the claim's own month via the Choose repayment button", () => {

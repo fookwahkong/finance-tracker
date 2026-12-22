@@ -1,6 +1,6 @@
 import { NavLink } from "react-router-dom";
 
-function NavIcon({ name }) {
+export function NavIcon({ name }) {
   const props = {
     width: 18,
     height: 18,
