@@ -40,7 +40,7 @@ export default function PortfolioHero({ totals }) {
   const tone = up ? "var(--green)" : "var(--red)";
 
   return (
-    <div className="hero">
+    <section className="card hero">
       <div className="hero-title">Investment Portfolio</div>
       <div className="hero-line">
         <span className="hero-value">{totals.complete ? money(totals.value) : "—"}</span>
@@ -52,16 +52,16 @@ export default function PortfolioHero({ totals }) {
         )}
       </div>
       <div className="hero-meta">
-        cost basis {money(totals.costBasis)}
+        Cost basis {money(totals.costBasis)}
         {totals.complete && (
-          <> · total return {signed(totals.totalReturn)} ({totals.totalReturnPct.toFixed(2)}%)</>
+          <> · Total return {signed(totals.totalReturn)} ({totals.totalReturnPct >= 0 ? "+" : "−"}{Math.abs(totals.totalReturnPct).toFixed(2)}%)</>
         )}
         {" "}· USD
       </div>
 
-      <div className="invest-card hero-chart">
+      <div className="hero-chart">
         <div className="hero-ranges">
-          <div className="range-tabs">
+          <div className="range-tabs" role="group" aria-label="Portfolio chart range">
             {PORTFOLIO_RANGES.map((r) => {
               const usable = available.includes(r);
               return (
@@ -69,6 +69,7 @@ export default function PortfolioHero({ totals }) {
                   key={r}
                   type="button"
                   className={`range-tab${r === active ? " is-active" : ""}`}
+                  aria-pressed={r === active}
                   disabled={!usable}
                   title={usable ? undefined : "No portfolio history that far back"}
                   onClick={() => setRange(r)}
@@ -79,23 +80,29 @@ export default function PortfolioHero({ totals }) {
             })}
           </div>
         </div>
-        {loading && <div className="hero-chart-note">Loading history…</div>}
+        {loading && <div className="skeleton" style={{ height: 280, borderRadius: 12 }} aria-busy="true" aria-label="Loading history" />}
         {!loading && points.length === 0 && (
           <div className="hero-chart-note">Not enough history to chart yet.</div>
         )}
         {points.length > 0 && (
-          <ResponsiveContainer width="100%" height={300}>
-            <AreaChart data={points} margin={{ top: 12, right: 16, left: 8, bottom: 4 }}>
-              <XAxis dataKey="date" tick={{ fontSize: 12 }} minTickGap={40} />
-              <YAxis domain={["auto", "auto"]} tick={{ fontSize: 12 }}
+          <ResponsiveContainer width="100%" height={280}>
+            <AreaChart data={points} margin={{ top: 12, right: 12, left: 4, bottom: 4 }}>
+              <defs>
+                <linearGradient id="portHeroFill" x1="0" y1="0" x2="0" y2="1">
+                  <stop offset="0" stopColor="#0b726e" stopOpacity="0.16" />
+                  <stop offset="1" stopColor="#0b726e" stopOpacity="0" />
+                </linearGradient>
+              </defs>
+              <XAxis dataKey="date" tick={{ fontSize: 12, fill: "var(--muted)" }} minTickGap={40} />
+              <YAxis domain={["auto", "auto"]} tick={{ fontSize: 12, fill: "var(--muted)" }}
                 tickFormatter={(v) => money(v).replace(/\.\d+$/, "")} width={72} />
               <Tooltip formatter={(v) => money(v)} />
-              <Area type="monotone" dataKey="value" stroke="#138a86"
-                fill="#c6e3e1" strokeWidth={2} />
+              <Area type="monotone" dataKey="value" stroke="#0b726e"
+                fill="url(#portHeroFill)" strokeWidth={2.25} />
             </AreaChart>
           </ResponsiveContainer>
         )}
       </div>
-    </div>
+    </section>
   );
 }

@@ -30,48 +30,45 @@ export default function TripPicker({ groups, transactions, selectedId, onSelect,
           const days = daysOfTrip(group).length;
           const active = group.id === selectedId;
           return (
-            <button
-              key={group.id}
-              type="button"
-              className={`trip-card${active ? " is-active" : ""}`}
-              aria-pressed={active}
-              onClick={() => onSelect(group.id)}
-            >
-              <div className="trip-card-head">
-                <span className="trip-card-name">{group.name}</span>
-                {group.destination && <span className="trip-card-dest">{group.destination}</span>}
-              </div>
-              <div className="trip-card-range">{rangeLabel(group)} · {days} {days === 1 ? "day" : "days"}</div>
-              <div className="trip-card-total">{money(totals.spend)}</div>
-              <div className="trip-card-sub">
-                {/* Stated because the group is a live view of the range, not a
-                    saved snapshot — the count moves if a date is edited. */}
-                {totals.count} {totals.count === 1 ? "transaction" : "transactions"}
-                {days > 0 && ` · ${money(totals.spend / days)}/day`}
-              </div>
+            <div key={group.id} className={`trip-card${active ? " is-active" : ""}`}>
+              <button
+                type="button"
+                className="trip-card-select"
+                aria-pressed={active}
+                onClick={() => onSelect(group.id)}
+              >
+                <div className="trip-card-head">
+                  <span className="trip-card-name">{group.name}</span>
+                  {group.destination && <span className="trip-card-dest">{group.destination}</span>}
+                </div>
+                <div className="trip-card-range">{rangeLabel(group)} · {days} {days === 1 ? "day" : "days"}</div>
+                <div className="trip-card-total">{money(totals.spend)}</div>
+                <div className="trip-card-sub">
+                  {/* Stated because the group is a live view of the range, not a
+                      saved snapshot — the count moves if a date is edited. */}
+                  {totals.count} {totals.count === 1 ? "transaction" : "transactions"}
+                  {days > 0 && ` · ${money(totals.spend / days)}/day`}
+                </div>
+              </button>
               {active && (
-                <span className="trip-card-actions">
-                  <span
-                    role="button"
-                    tabIndex={0}
-                    className="btn btn-ghost"
-                    onClick={(e) => { e.stopPropagation(); onEdit(group); }}
-                    onKeyDown={(e) => { if (e.key === "Enter") { e.stopPropagation(); onEdit(group); } }}
+                <div className="trip-card-actions">
+                  <button
+                    type="button"
+                    className="btn btn-ghost btn-sm"
+                    onClick={() => onEdit(group)}
                   >
                     ✎ Edit
-                  </span>
-                  <span
-                    role="button"
-                    tabIndex={0}
-                    className="btn btn-ghost"
-                    onClick={(e) => { e.stopPropagation(); onDelete(group); }}
-                    onKeyDown={(e) => { if (e.key === "Enter") { e.stopPropagation(); onDelete(group); } }}
+                  </button>
+                  <button
+                    type="button"
+                    className="btn btn-danger btn-sm"
+                    onClick={() => onDelete(group)}
                   >
                     ✕ Delete
-                  </span>
-                </span>
+                  </button>
+                </div>
               )}
-            </button>
+            </div>
           );
         })}
       </div>

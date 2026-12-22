@@ -132,15 +132,15 @@ describe("Travel", () => {
   });
 
   it("promises the transactions survive when deleting a trip", async () => {
-    const confirm = vi.spyOn(window, "confirm").mockReturnValue(true);
     travelMocks.deleteTravelGroup.mockResolvedValue({});
     renderTravel();
 
     fireEvent.click(await screen.findByRole("button", { name: /^✕ Delete$/ }));
 
-    expect(confirm.mock.calls[0][0]).toMatch(/transactions stay in Spending/i);
+    const dialog = screen.getByRole("alertdialog");
+    expect(dialog).toHaveTextContent(/transactions stay in Spending/i);
+    fireEvent.click(within(dialog).getByRole("button", { name: "Delete" }));
     await waitFor(() => expect(travelMocks.deleteTravelGroup).toHaveBeenCalledWith("g1"));
-    confirm.mockRestore();
   });
 
   it("removes a mid-trip bill from the trip with an exclude override", async () => {

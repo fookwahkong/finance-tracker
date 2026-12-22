@@ -32,25 +32,25 @@ export default function BullBearCard({ symbol }) {
           {busy ? "Generating…" : "Generate bull/bear case"}
         </button>
       )}
-      {error && <p style={{ color: "var(--red)", fontSize: 13 }}>{error}</p>}
+      {error && <p className="field-error" role="alert">{error}</p>}
       {data && (
-        <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 14 }}>
+        <div className="bull-bear-grid">
           <div style={{ background: "var(--green-soft)", borderRadius: "var(--radius-md)", padding: 14 }}>
-            <div style={{ fontWeight: 800, color: "var(--green)", marginBottom: 6 }}>Bull</div>
-            <ul style={{ margin: 0, paddingLeft: 18, fontSize: 13 }}>
+            <div style={{ fontWeight: 700, color: "var(--green)", marginBottom: 6 }}>Bull</div>
+            <ul style={{ margin: 0, paddingLeft: 18, fontSize: 13.5, lineHeight: 1.45 }}>
               {(data.bull || []).map((p, i) => <li key={i} style={{ marginBottom: 4 }}>{p}</li>)}
             </ul>
           </div>
           <div style={{ background: "var(--red-soft)", borderRadius: "var(--radius-md)", padding: 14 }}>
-            <div style={{ fontWeight: 800, color: "var(--red)", marginBottom: 6 }}>Bear</div>
-            <ul style={{ margin: 0, paddingLeft: 18, fontSize: 13 }}>
+            <div style={{ fontWeight: 700, color: "var(--red)", marginBottom: 6 }}>Bear</div>
+            <ul style={{ margin: 0, paddingLeft: 18, fontSize: 13.5, lineHeight: 1.45 }}>
               {(data.bear || []).map((p, i) => <li key={i} style={{ marginBottom: 4 }}>{p}</li>)}
             </ul>
           </div>
         </div>
       )}
       {data && (
-        <div style={{ fontSize: 11, color: "var(--muted-2)", marginTop: 6 }}>{CAVEAT}</div>
+        <div style={{ fontSize: 12, color: "var(--muted)", marginTop: 8 }}>{CAVEAT}</div>
       )}
     </div>
   );

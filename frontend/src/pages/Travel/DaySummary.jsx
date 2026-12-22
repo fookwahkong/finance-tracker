@@ -189,12 +189,12 @@ export default function DaySummary({ group, transactions, claims, claimLinks }) 
                               <div className="row-name">{t.item}</div>
                               {t.source && <div className="row-sub">{t.source}</div>}
                             </div>
-                            <div style={{ width: 110, textAlign: "right" }}>
+                            <div className="amount-cell">
                               <div className="row-name">
                                 {t.currency === "CNY" ? signed(t.foreign_amount, "¥") : signed(t.amount)}
                               </div>
                               {t.currency === "CNY" && (
-                                <div style={{ fontSize: 11, color: "var(--muted)" }}>{sgd(t.amount)}</div>
+                                <div className="tnum" style={{ fontSize: 11.5, color: "var(--muted)" }}>{sgd(t.amount)}</div>
                               )}
                             </div>
                           </div>
@@ -216,12 +216,12 @@ export default function DaySummary({ group, transactions, claims, claimLinks }) 
           <div className="card-head"><div className="card-title">Money in on this day</div></div>
           {income.map((t) => (
             <div className="row" key={t.id}>
-              <div className="row-ico" style={{ background: "var(--green-soft)" }}>{emojiFor(t.category)}</div>
+              <div className="row-ico" style={{ background: "var(--green-soft)" }} aria-hidden="true">{emojiFor(t.category)}</div>
               <div style={{ minWidth: 0, flex: 1 }}>
                 <div className="row-name">{t.item}</div>
                 {t.category && <span className="chip">{t.category}</span>}
               </div>
-              <div style={{ width: 110, textAlign: "right" }}>
+              <div className="amount-cell">
                 <div className="row-name" style={{ color: "var(--green)" }}>{signed(t.amount)}</div>
               </div>
             </div>
@@ -239,12 +239,12 @@ export default function DaySummary({ group, transactions, claims, claimLinks }) 
           </div>
           {preBooked.map((t) => (
             <div className="row" key={t.id}>
-              <div className="row-ico" style={{ background: "var(--teal-soft)" }}>{emojiFor(t.category)}</div>
+              <div className="row-ico" style={{ background: "var(--teal-soft)" }} aria-hidden="true">{emojiFor(t.category)}</div>
               <div style={{ minWidth: 0, flex: 1 }}>
                 <div className="row-name">{t.item}</div>
-                <div className="row-sub">{t.date}{t.category ? ` · ${t.category}` : ""}</div>
+                <div className="row-sub tnum">{t.date}{t.category ? ` · ${t.category}` : ""}</div>
               </div>
-              <div style={{ width: 110, textAlign: "right" }}>
+              <div className="amount-cell">
                 <div className="row-name">{signed(t.amount)}</div>
               </div>
             </div>

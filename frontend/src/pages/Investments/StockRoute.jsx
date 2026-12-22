@@ -6,9 +6,9 @@ export default function StockRoute() {
   const sym = (symbol || "").toUpperCase();
 
   return (
-    <div className="card invest-page">
+    <div className="invest-page">
       <div className="stock-nav">
-        <Link to="/investment" className="btn btn-outline stock-back">
+        <Link to="/investment" className="btn btn-outline btn-sm stock-back">
           <span aria-hidden="true">←</span> Portfolio
         </Link>
         <span className="stock-nav-sym">{sym}</span>

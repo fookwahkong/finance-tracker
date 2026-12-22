@@ -30,14 +30,23 @@ export default function FinancialsTab({ income, balance, cashflow }) {
   const cfg = SUBTABS[sub];
   return (
     <div>
-      <div style={{ display: "flex", gap: "0.5rem", marginBottom: "0.75rem" }}>
-        {Object.entries(SUBTABS).map(([k, v]) => (
-          <button key={k} onClick={() => setSub(k)} style={{ fontWeight: k === sub ? 700 : 400 }}>
-            {v.label}
-          </button>
-        ))}
+      <div style={{ display: "flex", alignItems: "center", flexWrap: "wrap", gap: 10, marginBottom: 14 }}>
+        <div className="segmented" role="tablist" aria-label="Financial statement">
+          {Object.entries(SUBTABS).map(([k, v]) => (
+            <button
+              key={k}
+              type="button"
+              role="tab"
+              aria-selected={k === sub}
+              className={`segmented-btn${k === sub ? " is-active" : ""}`}
+              onClick={() => setSub(k)}
+            >
+              {v.label}
+            </button>
+          ))}
+        </div>
         {/* Annual only in v1; Quarterly toggle deferred to a follow-up spec. */}
-        <span style={{ marginLeft: "auto", color: "#888", alignSelf: "center" }}>Annual</span>
+        <span className="pill" style={{ marginLeft: "auto" }}>Annual</span>
       </div>
       <Section section={sections[cfg.section]} isEmpty={(d) => !Array.isArray(d) || d.length === 0}>
         {(periods) => <StatementTable periods={periods} fields={cfg.fields} />}

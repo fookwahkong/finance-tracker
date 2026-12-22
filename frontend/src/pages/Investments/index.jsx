@@ -23,6 +23,7 @@ export default function Investments() {
   const {
     data: transactions = [],
     error: txQueryError,
+    isLoading: txLoading,
   } = useQuery({ queryKey: queryKeys.investTransactions, queryFn: getInvestTransactions });
   const txError = txQueryError ? (txQueryError?.response?.data?.detail || txQueryError.message) : null;
   const [modal, setModal] = useState(null); // null | {editing: row|null}
@@ -77,7 +78,7 @@ export default function Investments() {
   };
 
   return (
-    <div className="card invest-page">
+    <div className="invest-page">
       <div className="invest-head">
         <h1 className="invest-head-title">Investments</h1>
         <form onSubmit={submit} style={{ display: "flex" }}>
@@ -95,14 +96,30 @@ export default function Investments() {
         </button>
       </div>
 
-      {txError && <p style={{ color: "var(--red)" }}>{txError}</p>}
-      {positions.length > 0 && <PortfolioHero totals={totals} />}
+      {txError && <div className="form-error" role="alert">{txError}</div>}
 
-      {!txError && transactions.length === 0 && (
-        <p style={{ color: "var(--muted)" }}>No trades yet — add your first buy with “+ Trade”.</p>
+      {txLoading && (
+        <section className="card skeleton-stack" aria-busy="true" aria-label="Loading portfolio">
+          <div className="skeleton skeleton-title" />
+          <div className="skeleton" style={{ height: 220, borderRadius: 12 }} />
+        </section>
       )}
 
-      {transactions.length > 0 && (
+      {!txLoading && positions.length > 0 && <PortfolioHero totals={totals} />}
+
+      {!txLoading && !txError && transactions.length === 0 && (
+        <section className="card">
+          <div className="empty">
+            <div className="empty-title">No trades yet</div>
+            <div className="empty-desc">Add your first buy with “+ Trade” to track portfolio value and performance.</div>
+            <button type="button" className="btn btn-primary btn-sm" onClick={() => setModal({ editing: null })}>
+              + Trade
+            </button>
+          </div>
+        </section>
+      )}
+
+      {!txLoading && transactions.length > 0 && (
         <>
           <PortfolioTabs active={tab} onChange={setTab} />
 
@@ -117,9 +134,11 @@ export default function Investments() {
                   onOpen={(t) => navigate(`/investment/stock/${t}`)}
                   onDelete={setPendingDelete}
                 />
-                <div className="invest-card-foot">↑ click a row to open its Stock Detail page</div>
+                <div className="invest-card-foot">Select a holding to open its Stock Detail page</div>
               </div>
-              <NewsStories tickers={positions.map((p) => p.ticker)} />
+              <section className="card">
+                <NewsStories tickers={positions.map((p) => p.ticker)} />
+              </section>
             </>
           )}
 

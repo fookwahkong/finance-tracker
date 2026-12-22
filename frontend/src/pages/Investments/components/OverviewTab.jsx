@@ -12,10 +12,16 @@ export default function OverviewTab({ symbol, aggregates, profile, dividends, ti
   // The company name lets a story qualify on "Nvidia" as well as "NVDA".
   const name = ticker.status === "ok" ? ticker.data?.results?.name : null;
   return (
-    <div style={{ display: "grid", gap: "1.5rem" }}>
+    <div style={{ display: "grid", gap: 18 }}>
       <section><StatGrid grid={grid} /></section>
-      <section><h3>About</h3><ProfileBlurb ticker={ticker} /></section>
-      <section><h3>News</h3><NewsList news={news} symbol={symbol} name={name} /></section>
+      <section className="card">
+        <div className="card-head"><h3 className="card-title">About</h3></div>
+        <ProfileBlurb ticker={ticker} />
+      </section>
+      <section className="card">
+        <div className="card-head"><h3 className="card-title">News</h3></div>
+        <NewsList news={news} symbol={symbol} name={name} />
+      </section>
     </div>
   );
 }
