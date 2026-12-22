@@ -27,7 +27,7 @@ def test_sentry_not_initialized_without_dsn(monkeypatch):
     importlib.reload(log_config)
     log_config.configure_logging()
     # No DSN => Sentry client has no DSN configured
-    assert sentry_sdk.get_client().dsn is None
+    assert not sentry_sdk.get_client().dsn
 
 
 def test_sentry_initialized_with_dsn(monkeypatch):
@@ -37,7 +37,7 @@ def test_sentry_initialized_with_dsn(monkeypatch):
     importlib.reload(log_config)
     log_config.configure_logging()
 
-    assert sentry_sdk.get_client().dsn is not None
+    assert sentry_sdk.get_client().dsn
     # cleanup for other tests
     sentry_sdk.init(dsn="")
     monkeypatch.delenv("SENTRY_DSN", raising=False)
