@@ -23,16 +23,18 @@ jobs:
         run: ruff format --check .
       - name: Pytest
         run: |
-          pytest -q --tb=short --junitxml=pytest-results.xml || (
+          set +e
+          pytest -q --tb=short 2>&1 | tee pytest.out
+          status=${PIPESTATUS[0]}
+          if [ "$status" -ne 0 ]; then
             python3 -c '
-          import xml.etree.ElementTree as ET
-          for tc in ET.parse("pytest-results.xml").findall(".//testcase"):
-              for f in list(tc.findall("failure")) + list(tc.findall("error")):
-                  msg = (f.get("message") or (f.text or "").strip()).replace("\n", " | ")[:400]
-                  print(f"::error title={tc.get(\"classname\")}.{tc.get(\"name\")}::{msg}")
+          from pathlib import Path
+          lines = [l for l in Path("pytest.out").read_text().splitlines() if l.strip()]
+          summary = " | ".join(lines[-25:])[:900].replace("%", "%25").replace("\r", "").replace("\n", " | ")
+          print(f"::error title=Pytest failed::{summary}")
           '
-            exit 1
-          )
+            exit "$status"
+          fi
 
   frontend:
     runs-on: ubuntu-latest
