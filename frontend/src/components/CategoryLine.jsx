@@ -10,11 +10,11 @@ export default function CategoryLine({ data }) {
   return (
     <ResponsiveContainer width="100%" height={320}>
       <LineChart data={chartData} margin={{ top: 8, right: 8, left: 8, bottom: 0 }}>
-        <CartesianGrid strokeDasharray="3 3" vertical={false} stroke="#eee" />
-        <XAxis dataKey="name" tick={{ fontSize: 12 }} />
-        <YAxis tick={{ fontSize: 12 }} tickFormatter={(v) => money(v).replace(/\.\d+$/, "")} />
+        <CartesianGrid strokeDasharray="3 3" vertical={false} stroke="var(--line)" />
+        <XAxis dataKey="name" tick={{ fontSize: 12, fill: "var(--muted)" }} />
+        <YAxis tick={{ fontSize: 12, fill: "var(--muted)" }} tickFormatter={(v) => money(v).replace(/\.\d+$/, "")} width={68} />
         <Tooltip formatter={(v) => money(v)} />
-        <Line type="monotone" dataKey="amount" stroke="#138a86" strokeWidth={2} dot={{ r: 3 }} activeDot={{ r: 5 }} />
+        <Line type="monotone" dataKey="amount" stroke="#0b726e" strokeWidth={2.25} dot={{ r: 3 }} activeDot={{ r: 5 }} />
       </LineChart>
     </ResponsiveContainer>
   );
