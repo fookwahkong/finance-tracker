@@ -1,6 +1,6 @@
 import AllocationDonut from "./AllocationDonut";
 
-export default function InsightsTab({ allocations, guidance }) {
+export default function InsightsTab({ allocations, guidance, fxRate = null }) {
   return (
     <div className="insights-stack">
       {guidance.length > 0 && (
@@ -14,7 +14,7 @@ export default function InsightsTab({ allocations, guidance }) {
         <div className="invest-card">
           <div className="invest-card-head">Allocation</div>
           <div className="donut-body">
-            <AllocationDonut allocations={allocations} compact />
+            <AllocationDonut allocations={allocations} fxRate={fxRate} compact />
           </div>
         </div>
       )}

@@ -42,7 +42,7 @@ describe("DaySummary", () => {
     renderDay();
     const chips = screen.getAllByRole("button", { name: /^Day \d/ });
     expect(chips).toHaveLength(5); // 18-22 Aug inclusive
-    expect(within(chips[0]).getByText("$36")).toBeInTheDocument(); // 12 + 18 + 6
+    expect(within(chips[0]).getByText("S$36")).toBeInTheDocument(); // 12 + 18 + 6
     expect(within(chips[2]).getByText("—")).toBeInTheDocument(); // nothing on day 3
   });
 
@@ -50,9 +50,9 @@ describe("DaySummary", () => {
     renderDay();
     const rows = within(categoryTable()).getAllByRole("button");
     expect(rows[0]).toHaveTextContent("Food & Drink"); // 18 + 6 = 24
-    expect(rows[0]).toHaveTextContent("−$24.00");
+    expect(rows[0]).toHaveTextContent("−S$24.00");
     expect(rows[1]).toHaveTextContent("Transport"); // 12
-    expect(rows[1]).toHaveTextContent("−$12.00");
+    expect(rows[1]).toHaveTextContent("−S$12.00");
   });
 
   it("shows each category's share of the day", () => {
@@ -105,11 +105,11 @@ describe("DaySummary", () => {
     renderDay();
     const stats = document.querySelector(".day-stats");
 
-    expect(within(stats).getByText("Spent today").nextSibling).toHaveTextContent("$36.00");
+    expect(within(stats).getByText("Spent today").nextSibling).toHaveTextContent("S$36.00");
     // Average is over days that had spending: (36 + 25) / 2 = 30.50 — a rest
     // day must not drag the "typical day" figure down.
-    expect(within(stats).getByText("Trip daily average").nextSibling).toHaveTextContent("$30.50");
-    expect(within(stats).getByText("Trip so far").nextSibling).toHaveTextContent("$36.00");
+    expect(within(stats).getByText("Trip daily average").nextSibling).toHaveTextContent("S$30.50");
+    expect(within(stats).getByText("Trip so far").nextSibling).toHaveTextContent("S$36.00");
   });
 
   it("accumulates the running total through the selected day", () => {
@@ -117,7 +117,7 @@ describe("DaySummary", () => {
     fireEvent.click(screen.getByRole("button", { name: /Day 2/ }));
 
     const stats = document.querySelector(".day-stats");
-    expect(within(stats).getByText("Trip so far").nextSibling).toHaveTextContent("$61.00"); // 36 + 25
+    expect(within(stats).getByText("Trip so far").nextSibling).toHaveTextContent("S$61.00"); // 36 + 25
   });
 
   it("keeps income out of the category rows and lists it separately", () => {
@@ -131,7 +131,7 @@ describe("DaySummary", () => {
     expect(within(categoryTable()).queryByText("Travel")).not.toBeInTheDocument();
     const moneyIn = screen.getByText("Money in on this day").closest(".card");
     expect(within(moneyIn).getByText("Hotel refund")).toBeInTheDocument();
-    expect(within(moneyIn).getByText("+$45.00")).toBeInTheDocument();
+    expect(within(moneyIn).getByText("+S$45.00")).toBeInTheDocument();
   });
 
   it("uses claim-adjusted amounts so totals match the Overview subtab", () => {
@@ -143,11 +143,11 @@ describe("DaySummary", () => {
     // 24 to 9 + 6 = 15 — the reimbursed half is simply not the user's spend.
     const rows = within(categoryTable()).getAllByRole("button");
     expect(rows[0]).toHaveTextContent("Food & Drink");
-    expect(rows[0]).toHaveTextContent("−$15.00");
+    expect(rows[0]).toHaveTextContent("−S$15.00");
     expect(rows[1]).toHaveTextContent("Transport");
     // And the day total follows it down: 36 - 9 = 27.
     const stats = document.querySelector(".day-stats");
-    expect(within(stats).getByText("Spent today").nextSibling).toHaveTextContent("$27.00");
+    expect(within(stats).getByText("Spent today").nextSibling).toHaveTextContent("S$27.00");
   });
 
   it("lists an include-override booking under its own pre-trip section", () => {

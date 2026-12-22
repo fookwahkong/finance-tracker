@@ -4,6 +4,14 @@ import pytest
 from fastapi import HTTPException
 
 from backend import deps
+from backend.rate_limit import reset_rate_limits
+
+
+@pytest.fixture(autouse=True)
+def _clear_limits():
+    reset_rate_limits()
+    yield
+    reset_rate_limits()
 
 
 def _db_returning(count):
@@ -15,7 +23,7 @@ def _db_returning(count):
 def test_personal_user_is_not_limited(monkeypatch):
     monkeypatch.setenv("DEMO_USER_ID", "demo-id")
     db = _db_returning(999)
-    # Should not raise, should not increment.
+    # Should not raise, should not increment demo RPC.
     deps.enforce_ai_limit(user_id="personal-id", db=db)
     db.rpc.assert_not_called()
 

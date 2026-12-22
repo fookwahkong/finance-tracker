@@ -2,9 +2,6 @@ import { useState } from "react";
 import { useAuth } from "../auth/AuthContext";
 import { supabase } from "../lib/supabase";
 
-const DEMO_EMAIL = import.meta.env.VITE_DEMO_EMAIL;
-const DEMO_PASSWORD = import.meta.env.VITE_DEMO_PASSWORD;
-
 export default function Login() {
   const { signInDemo } = useAuth();
   const [email, setEmail] = useState("");
@@ -36,7 +33,7 @@ export default function Login() {
           <span className="brand-mark" aria-hidden="true">FT</span>
           <span className="login-brand-name">Finance Tracker</span>
         </div>
-        <p className="login-tagline">Log a transaction by just typing "spent 12.50 on lunch."</p>
+        <p className="login-tagline">Track spending, net worth, budgets, and investments in one place.</p>
 
         {error && <p className="form-error" role="alert">{error}</p>}
 
@@ -75,12 +72,6 @@ export default function Login() {
         <button type="button" className="btn btn-outline login-demo-btn" onClick={demo} disabled={busy}>
           Try the demo
         </button>
-        {DEMO_EMAIL && DEMO_PASSWORD && (
-          <p className="login-demo-hint">
-            Portfolio visitors — sign in instantly above, or use{" "}
-            <strong>{DEMO_EMAIL}</strong> / <strong>{DEMO_PASSWORD}</strong> manually.
-          </p>
-        )}
       </div>
     </div>
   );

@@ -1,7 +1,17 @@
+from types import SimpleNamespace
 from unittest.mock import MagicMock
 
 import pytest
 from fastapi.testclient import TestClient
+
+from backend.rate_limit import reset_rate_limits
+
+
+@pytest.fixture(autouse=True)
+def _clear_limits():
+    reset_rate_limits()
+    yield
+    reset_rate_limits()
 
 
 @pytest.fixture
@@ -67,3 +77,24 @@ def test_reset_seeds_claims_from_inserted_transactions(client, fake_service):
     assert resp.json()["counts"]["claims"] == 2
     inserted = fake_service.table("claims").insert.call_args[0][0]
     assert {c["debit_tx_id"] for c in inserted} == {"t1", "t2"}
+
+
+def test_demo_session_returns_503_when_unconfigured(client, monkeypatch):
+    monkeypatch.delenv("DEMO_EMAIL", raising=False)
+    monkeypatch.delenv("DEMO_PASSWORD", raising=False)
+    resp = client.post("/api/demo/session")
+    assert resp.status_code == 503
+
+
+def test_demo_session_returns_tokens(client, monkeypatch):
+    monkeypatch.setenv("DEMO_EMAIL", "demo@example.com")
+    monkeypatch.setenv("DEMO_PASSWORD", "demo-secret")
+    fake_auth_client = MagicMock()
+    fake_auth_client.auth.sign_in_with_password.return_value = SimpleNamespace(
+        session=SimpleNamespace(access_token="tok-access", refresh_token="tok-refresh")
+    )
+    monkeypatch.setattr("backend.routers.demo.create_client", lambda _u, _k: fake_auth_client)
+
+    resp = client.post("/api/demo/session")
+    assert resp.status_code == 200
+    assert resp.json() == {"access_token": "tok-access", "refresh_token": "tok-refresh"}

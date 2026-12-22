@@ -22,7 +22,19 @@ jobs:
       - name: Ruff format check
         run: ruff format --check .
       - name: Pytest
-        run: pytest -q
+        run: |
+          set +e
+          pytest -q --tb=short 2>&1 | tee pytest.out
+          status=${PIPESTATUS[0]}
+          if [ "$status" -ne 0 ]; then
+            python3 -c '
+          from pathlib import Path
+          lines = [l for l in Path("pytest.out").read_text().splitlines() if l.strip()]
+          summary = " | ".join(lines[-25:])[:900].replace("%", "%25").replace("\r", "").replace("\n", " | ")
+          print(f"::error title=Pytest failed::{summary}")
+          '
+            exit "$status"
+          fi
 
   frontend:
     runs-on: ubuntu-latest

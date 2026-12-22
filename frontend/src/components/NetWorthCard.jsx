@@ -1,10 +1,11 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { Link } from "react-router-dom";
-import { getNetWorth, upsertNetWorth, deleteNetWorth, getFxRate } from "../api/client";
+import { getNetWorth, upsertNetWorth, deleteNetWorth } from "../api/client";
 import { cashForMonth, netFlowMap } from "../lib/aggregate";
-import { money, currentMonth, monthLabel } from "../lib/format";
+import { money, usd, currentMonth, monthLabel } from "../lib/format";
 import { usePortfolioValue } from "../pages/Investments/hooks/usePortfolioValue";
+import { useUsdToSgd } from "../hooks/useUsdToSgd";
 import { useModalFocus } from "../hooks/useModalFocus";
 import ConfirmDialog from "./ConfirmDialog";
 
@@ -40,14 +41,9 @@ export default function NetWorthCard({ transactions }) {
   );
 
   const { valueUsd } = usePortfolioValue();
-  const [fxRate, setFxRate] = useState(null);
-  useEffect(() => { getFxRate("USD", "SGD").then((fx) => setFxRate(fx.rate)).catch(() => {}); }, []);
+  const { rate: fxRate } = useUsdToSgd();
   const investmentSgd = valueUsd != null && fxRate != null ? valueUsd * fxRate : null;
-  // Show the raw USD portfolio value as soon as it's known, rather than a
-  // "—" while the FX rate is still loading.
-  const investment = investmentSgd ?? valueUsd;
-
-  const netWorth = (cash || 0) + (investment || 0);
+  const netWorth = (cash || 0) + (investmentSgd ?? 0);
 
   function openCash() {
     const existing = anchors.find((a) => a.month === month);
@@ -116,10 +112,18 @@ export default function NetWorthCard({ transactions }) {
         </button>
         <Link to="/investment" className="nw-tile">
           <div className="stat-label">Investment</div>
-          <div className="nw-tile-val">{investment == null ? "—" : money(investment)}</div>
+          <div className="nw-tile-val">
+            {valueUsd == null ? "—" : investmentSgd != null ? money(investmentSgd) : usd(valueUsd)}
+          </div>
+          {valueUsd != null && investmentSgd != null && (
+            <div className="fx-sub">{usd(valueUsd)} · 1 USD = {fxRate} SGD</div>
+          )}
           <div className="nw-tile-note">
-            {investmentSgd != null ? "USD holdings × daily SGD rate" : "USD holdings (converting…)"}
-            {fxRate != null ? ` (1 USD = ${fxRate} SGD)` : ""}
+            {valueUsd == null
+              ? "Add trades on Investments"
+              : investmentSgd != null
+                ? "Converted at daily SGD rate"
+                : "Converting USD holdings…"}
           </div>
         </Link>
       </div>

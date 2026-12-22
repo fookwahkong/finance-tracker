@@ -15,10 +15,12 @@ import NewsStories from "./components/NewsStories";
 import ConfirmDialog from "./components/ConfirmDialog";
 import TradeForm from "./components/TradeForm";
 import { useQuotes } from "./hooks/useQuotes";
+import { useUsdToSgd } from "../../hooks/useUsdToSgd";
 
 export default function Investments() {
   const navigate = useNavigate();
   const queryClient = useQueryClient();
+  const { rate: fxRate } = useUsdToSgd();
   const [draft, setDraft] = useState("");
   const {
     data: transactions = [],
@@ -105,7 +107,7 @@ export default function Investments() {
         </section>
       )}
 
-      {!txLoading && positions.length > 0 && <PortfolioHero totals={totals} />}
+      {!txLoading && positions.length > 0 && <PortfolioHero totals={totals} fxRate={fxRate} />}
 
       {!txLoading && !txError && transactions.length === 0 && (
         <section className="card">
@@ -133,6 +135,7 @@ export default function Investments() {
                   onColumnsChange={changeColumns}
                   onOpen={(t) => navigate(`/investment/stock/${t}`)}
                   onDelete={setPendingDelete}
+                  fxRate={fxRate}
                 />
                 <div className="invest-card-foot">Select a holding to open its Stock Detail page</div>
               </div>
@@ -142,13 +145,14 @@ export default function Investments() {
             </>
           )}
 
-          {tab === "insights" && <InsightsTab allocations={allocs} guidance={guidance} />}
+          {tab === "insights" && <InsightsTab allocations={allocs} guidance={guidance} fxRate={fxRate} />}
 
           {tab === "transactions" && (
             <div className="invest-card">
               <TransactionsTable
                 transactions={transactions}
                 onEdit={(t) => setModal({ editing: t })}
+                fxRate={fxRate}
               />
             </div>
           )}

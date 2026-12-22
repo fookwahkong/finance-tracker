@@ -7,11 +7,12 @@ import {
 } from "recharts";
 import { getMonthlyReport, getTransactions, getBudgets, getSavings } from "../api/client";
 import { queryKeys } from "../api/queryKeys";
-import { money, signed, currentMonth, monthLabel, colorFor, donutGradient } from "../lib/format";
+import { money, usd, signed, signedForeign, currentMonth, monthLabel, colorFor, donutGradient } from "../lib/format";
 import { emojiFor } from "../lib/categories";
 import { lastSixMonths, monthlyTotals } from "../lib/aggregate";
 import UpcomingBills from "../components/UpcomingBills";
 import NetWorthCard from "../components/NetWorthCard";
+import { useUsdToSgd } from "../hooks/useUsdToSgd";
 import { usePortfolioValue } from "./Investments/hooks/usePortfolioValue";
 import { usePortfolioHistory } from "./Investments/hooks/usePortfolioHistory";
 
@@ -36,6 +37,7 @@ export default function Dashboard() {
   });
   const recent = useMemo(() => monthTx.slice(0, 5), [monthTx]);
   const { valueUsd: portfolioValue, totals: portfolioTotalsData, loading: portfolioLoading } = usePortfolioValue();
+  const { rate: fxRate } = useUsdToSgd();
   const { series: portfolioHistory } = usePortfolioHistory(120);
 
   const sixMonth = useMemo(() => monthlyTotals(allTx, lastSixMonths()), [allTx]);
@@ -46,9 +48,9 @@ export default function Dashboard() {
   const portfolioChartData = useMemo(
     () => portfolioHistory.map((d) => ({
       date: new Date(d.date).toLocaleDateString("en-US", { month: "short", day: "numeric" }),
-      value: d.value,
+      value: fxRate ? d.value * fxRate : d.value,
     })),
-    [portfolioHistory]
+    [portfolioHistory, fxRate]
   );
 
   // Real budget status for the selected month.
@@ -206,8 +208,13 @@ export default function Dashboard() {
             </div>
           ) : (
             <>
-              <Link to="/investment" style={{ display: "flex", alignItems: "baseline", flexWrap: "wrap", gap: "4px 10px", margin: "4px 0 14px", textDecoration: "none", color: "inherit" }}>
-                <div className="tnum" style={{ fontSize: 30, fontWeight: 700, letterSpacing: "-0.03em" }}>{money(portfolioValue)}</div>
+              <Link to="/investment" style={{ display: "flex", alignItems: "baseline", flexWrap: "wrap", gap: "4px 10px", margin: "4px 0 6px", textDecoration: "none", color: "inherit" }}>
+                <div>
+                  <div className="tnum" style={{ fontSize: 30, fontWeight: 700, letterSpacing: "-0.03em" }}>
+                    {fxRate ? money(portfolioValue * fxRate) : usd(portfolioValue)}
+                  </div>
+                  {fxRate && <div className="fx-sub">{usd(portfolioValue)}</div>}
+                </div>
                 {portfolioTotalsData?.complete && (
                   <div className="tnum" style={{ fontSize: 13, fontWeight: 600, color: portfolioTotalsData.dayChange >= 0 ? "var(--green)" : "var(--red)" }}>
                     {portfolioTotalsData.dayChange >= 0 ? "↑ +" : "↓ −"}{Math.abs(portfolioTotalsData.dayChangePct).toFixed(2)}%
@@ -226,8 +233,8 @@ export default function Dashboard() {
                     </defs>
                     <XAxis dataKey="date" tick={{ fontSize: 12, fill: "var(--muted)" }} minTickGap={40} />
                     <YAxis domain={["auto", "auto"]} tick={{ fontSize: 12, fill: "var(--muted)" }}
-                      tickFormatter={(v) => money(v).replace(/\.\d+$/, "")} width={68} />
-                    <Tooltip formatter={(v) => money(v)} />
+                      tickFormatter={(v) => (fxRate ? money(v) : usd(v)).replace(/\.\d+$/, "")} width={76} />
+                    <Tooltip formatter={(v) => (fxRate ? money(v) : usd(v))} />
                     <Area type="monotone" dataKey="value" stroke="var(--teal)" fill="url(#invFill)" strokeWidth={2.25} />
                   </AreaChart>
                 </ResponsiveContainer>
@@ -305,8 +312,13 @@ export default function Dashboard() {
                     <div className="row-name">{t.item}</div>
                     <div className="row-sub tnum">{t.category || "Uncategorized"} · {t.date}</div>
                   </div>
-                  <div className="row-name amount-cell" style={{ color: income ? "var(--green)" : "var(--ink)" }}>
-                    {signed(t.amount)}
+                  <div className="amount-cell">
+                    <div className="row-name" style={{ color: income ? "var(--green)" : "var(--ink)" }}>
+                      {signed(t.amount)}
+                    </div>
+                    {t.currency && t.currency !== "SGD" && t.foreign_amount != null && (
+                      <div className="fx-sub">{signedForeign(t.foreign_amount, t.currency)}</div>
+                    )}
                   </div>
                 </div>
               );

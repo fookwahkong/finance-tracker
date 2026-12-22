@@ -34,15 +34,19 @@ def validate_transaction(data, known_categories: list[str]) -> TransactionCreate
     if tx.currency not in ALLOWED_CURRENCIES:
         raise ValidationError(f"Unsupported currency: {tx.currency}")
 
+    from core.money import mul_money, round_money
+
     if tx.currency == "SGD":
         if tx.amount is None:
             raise ValidationError("Amount is required.")
+        tx.amount = round_money(tx.amount)
         tx.foreign_amount = None
     else:
         if tx.foreign_amount is None:
             raise ValidationError("Amount is required.")
         rate = FxClient().rate(tx.currency, "SGD")["rate"]
-        tx.amount = round(tx.foreign_amount * rate, 2)
+        tx.foreign_amount = round_money(tx.foreign_amount)
+        tx.amount = mul_money(tx.foreign_amount, rate)
 
     if tx.amount == 0:
         raise ValidationError("Amount cannot be zero.")

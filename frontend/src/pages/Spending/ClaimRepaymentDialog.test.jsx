@@ -25,7 +25,7 @@ describe("ClaimRepaymentDialog", () => {
     expect(screen.getByLabelText(/amount to assign/i)).toHaveValue(40);
 
     fireEvent.change(screen.getByLabelText(/amount to assign/i), { target: { value: "30" } });
-    fireEvent.click(screen.getByRole("button", { name: /assign \$30\.00/i }));
+    fireEvent.click(screen.getByRole("button", { name: /assign S\$30\.00/i }));
 
     expect(onSubmit).toHaveBeenCalledWith({ credit_tx_id: "credit-1", allocated_amount: 30, participant_id: "alex-1" });
   });
@@ -85,7 +85,7 @@ describe("ClaimRepaymentDialog", () => {
 
     fireEvent.change(screen.getByLabelText(/^person$/i), { target: { value: "sam-1" } });
 
-    // Sam owes 30 with nothing received yet; the default credit (credit-1, $50 available)
+    // Sam owes 30 with nothing received yet; the default credit (credit-1, S$50 available)
     // covers it fully, so the amount defaults to Sam's full remaining balance.
     expect(screen.getByRole("dialog", { name: /assign repayment from sam/i })).toBeInTheDocument();
     expect(screen.getByLabelText(/amount to assign/i)).toHaveValue(30);
@@ -107,7 +107,7 @@ describe("ClaimRepaymentDialog", () => {
 
     expect(screen.getByRole("alert")).toHaveTextContent(/no credit transactions found/i);
     expect(screen.queryByLabelText(/credit transaction/i)).not.toBeInTheDocument();
-    expect(screen.getByRole("button", { name: /assign \$/i })).toBeDisabled();
+    expect(screen.getByRole("button", { name: /assign S\$/i })).toBeDisabled();
   });
 
   it("includes the selected participant in the submitted payload", () => {
@@ -124,7 +124,7 @@ describe("ClaimRepaymentDialog", () => {
     );
 
     fireEvent.change(screen.getByLabelText(/^person$/i), { target: { value: "sam-1" } });
-    fireEvent.click(screen.getByRole("button", { name: /assign \$/i }));
+    fireEvent.click(screen.getByRole("button", { name: /assign S\$/i }));
 
     expect(onSubmit).toHaveBeenCalledWith(expect.objectContaining({ participant_id: "sam-1" }));
   });

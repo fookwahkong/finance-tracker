@@ -1,11 +1,11 @@
-import { money, signed } from "../../../lib/format";
+import { money, usd, signed } from "../../../lib/format";
 import { barsFromAggregates } from "../lib/chart";
 import { latestBar, dayChange } from "../lib/stats";
 import Section from "./Section";
 
 const RANGES = ["1M", "6M", "YTD", "1Y", "MAX"];
 
-export default function PriceHeader({ symbol, profile, aggregates, range, onRange }) {
+export default function PriceHeader({ symbol, profile, aggregates, range, onRange, fxRate = null }) {
   const p = profile && profile.status === "ok" ? profile.data : null;
   const exchange = p && p.exchange ? p.exchange : "—";
   return (
@@ -33,12 +33,15 @@ export default function PriceHeader({ symbol, profile, aggregates, range, onRang
           const last = latestBar(bars);
           const dc = dayChange(bars);
           const up = dc && dc.abs >= 0;
+          const primaryPrice = fxRate ? money(last.c * fxRate) : usd(last.c);
+          const primaryDelta = dc ? (fxRate ? signed(dc.abs * fxRate) : signed(dc.abs, "US$")) : null;
           return (
             <div className="price-header-quote">
-              <div className="price-header-val">{money(last.c)}</div>
+              <div className="price-header-val">{primaryPrice}</div>
+              {fxRate && <div className="fx-sub">{usd(last.c)}</div>}
               {dc && (
                 <div className="price-header-delta" style={{ color: up ? "var(--green)" : "var(--red)" }}>
-                  {up ? "↑" : "↓"} {signed(dc.abs)} ({dc.pct >= 0 ? "+" : "−"}{Math.abs(dc.pct).toFixed(2)}%)
+                  {up ? "↑" : "↓"} {primaryDelta} ({dc.pct >= 0 ? "+" : "−"}{Math.abs(dc.pct).toFixed(2)}%)
                 </div>
               )}
             </div>

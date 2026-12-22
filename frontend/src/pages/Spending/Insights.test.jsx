@@ -43,7 +43,7 @@ describe("Insights", () => {
     renderWithClient(<Insights transactions={transactions} today={TODAY} />);
 
     expect(await screen.findByText(/Groceries/)).toBeInTheDocument();
-    expect(screen.getByText("$90.00")).toBeInTheDocument();
+    expect(screen.getByText("S$90.00")).toBeInTheDocument();
   });
 
   it("reflects claim reimbursements in Biggest transaction, not the raw amount paid", async () => {
@@ -54,9 +54,9 @@ describe("Insights", () => {
     const claimLinks = [{ id: "link-1", claim_id: "claim-1", credit_tx_id: "credit-1", allocated_amount: 450 }];
     renderWithClient(<Insights transactions={transactions} claims={claims} claimLinks={claimLinks} today={TODAY} />);
 
-    // -500 + 450 received = your real -$50 share, not the full $500 paid.
-    expect(await screen.findByText("$50.00")).toBeInTheDocument();
-    expect(screen.queryByText("$500.00")).not.toBeInTheDocument();
+    // -500 + 450 received = your real -S$50 share, not the full S$500 paid.
+    expect(await screen.findByText("S$50.00")).toBeInTheDocument();
+    expect(screen.queryByText("S$500.00")).not.toBeInTheDocument();
   });
 
   it("renders graceful empty states when there is not enough data", async () => {

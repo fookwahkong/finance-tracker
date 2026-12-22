@@ -12,6 +12,10 @@ vi.mock("../../api/investments", () => ({
   getQuote: vi.fn(),
 }));
 
+vi.mock("../../api/client", () => ({
+  getFxRate: vi.fn().mockResolvedValue({ rate: 1.34, date: "2026-07-01" }),
+}));
+
 import Investments from "./index";
 
 describe("Investments", () => {
