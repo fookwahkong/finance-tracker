@@ -1,7 +1,8 @@
-import { useMemo, useState } from "react";
+import { useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { money } from "../../lib/format";
 import { transactionsForGroup, groupTotals, daysOfTrip } from "../../lib/travel";
+import { useModalFocus } from "../../hooks/useModalFocus";
 
 const EMPTY = { name: "", destination: "", start_date: "", end_date: "" };
 
@@ -19,6 +20,9 @@ export default function TripDialog({ group, transactions = [], saving, serverErr
       end_date: group.end_date || "",
     }
     : EMPTY));
+  const dialogRef = useRef(null);
+  const nameRef = useRef(null);
+  useModalFocus(dialogRef, nameRef, onClose, { blocked: saving });
 
   const rangeReady = form.start_date && form.end_date && form.end_date >= form.start_date;
 
@@ -44,7 +48,7 @@ export default function TripDialog({ group, transactions = [], saving, serverErr
 
   return createPortal(
     <div className="modal-backdrop" role="presentation" onMouseDown={() => !saving && onClose()}>
-      <div className="modal-panel" role="dialog" aria-modal="true" aria-labelledby="trip-dialog-title" onMouseDown={(e) => e.stopPropagation()}>
+      <div ref={dialogRef} className="modal-panel" role="dialog" aria-modal="true" aria-labelledby="trip-dialog-title" onMouseDown={(e) => e.stopPropagation()}>
         <div className="modal-head">
           <div>
             <div id="trip-dialog-title" className="modal-title">{group ? "Edit trip" : "New trip"}</div>
@@ -52,7 +56,7 @@ export default function TripDialog({ group, transactions = [], saving, serverErr
               Everything you spent between these dates lands in this trip automatically.
             </div>
           </div>
-          <button type="button" className="btn btn-ghost btn-icon" aria-label="Close" onClick={onClose} disabled={saving}>x</button>
+          <button type="button" className="btn btn-ghost btn-icon" aria-label="Close" onClick={onClose} disabled={saving}>×</button>
         </div>
 
         <form onSubmit={handleSubmit}>
@@ -60,7 +64,7 @@ export default function TripDialog({ group, transactions = [], saving, serverErr
           <div className="form-grid modal-form-grid">
             <div className="field">
               <label className="field-label" htmlFor="trip-name">Trip name</label>
-              <input id="trip-name" className="input" type="text" required placeholder="Japan" value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} />
+              <input ref={nameRef} id="trip-name" className="input" type="text" required placeholder="Japan" value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} />
             </div>
             <div className="field">
               <label className="field-label" htmlFor="trip-destination">Destination</label>

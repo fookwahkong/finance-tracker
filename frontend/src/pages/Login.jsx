@@ -33,7 +33,7 @@ export default function Login() {
     <div className="login-shell">
       <div className="login-card">
         <div className="login-brand">
-          <span className="brand-mark">💸</span>
+          <span className="brand-mark" aria-hidden="true">FT</span>
           <span className="login-brand-name">Finance Tracker</span>
         </div>
         <p className="login-tagline">Log a transaction by just typing "spent 12.50 on lunch."</p>

@@ -11,31 +11,34 @@ export default function EarningsTab({ earnings }) {
       isEmpty={(d) => !(d && Array.isArray(d.earningsCalendar) && d.earningsCalendar.length)}
     >
       {(data) => (
-        <table style={{ width: "100%", borderCollapse: "collapse", fontSize: "0.9rem" }}>
-          <thead>
-            <tr>
-              {["Date", "Period", "EPS est.", "EPS actual", "Rev. est.", "Rev. actual"].map((h) => (
-                <th key={h} style={{ textAlign: "right", padding: "4px 8px" }}>
-                  <TermInfo label={h} />
-                </th>
-              ))}
-            </tr>
-          </thead>
-          <tbody>
-            {data.earningsCalendar.map((e) => (
-              <tr key={e.date}>
-                <td style={{ padding: "4px 8px" }}>{e.date}</td>
-                <td style={{ textAlign: "right", padding: "4px 8px" }}>
-                  {e.year ? `Q${e.quarter} ${e.year}` : DASH}
-                </td>
-                <td style={{ textAlign: "right", padding: "4px 8px" }}>{e.epsEstimate ?? DASH}</td>
-                <td style={{ textAlign: "right", padding: "4px 8px" }}>{e.epsActual ?? DASH}</td>
-                <td style={{ textAlign: "right", padding: "4px 8px" }}>{num(e.revenueEstimate)}</td>
-                <td style={{ textAlign: "right", padding: "4px 8px" }}>{num(e.revenueActual)}</td>
+        <div className="table-scroll">
+          <table className="tbl">
+            <thead>
+              <tr>
+                <th><TermInfo label="Date" /></th>
+                {["Period", "EPS est.", "EPS actual", "Rev. est.", "Rev. actual"].map((h) => (
+                  <th key={h} className="num">
+                    <TermInfo label={h} />
+                  </th>
+                ))}
               </tr>
-            ))}
-          </tbody>
-        </table>
+            </thead>
+            <tbody>
+              {data.earningsCalendar.map((e) => (
+                <tr key={e.date}>
+                  <td className="tnum" style={{ whiteSpace: "nowrap" }}>{e.date}</td>
+                  <td className="num">
+                    {e.year ? `Q${e.quarter} ${e.year}` : DASH}
+                  </td>
+                  <td className="num">{e.epsEstimate ?? DASH}</td>
+                  <td className="num">{e.epsActual ?? DASH}</td>
+                  <td className="num">{num(e.revenueEstimate)}</td>
+                  <td className="num">{num(e.revenueActual)}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
       )}
     </Section>
   );

@@ -5,23 +5,25 @@ export default function StatementTable({ periods, fields }) {
   const cols = statementColumns(periods);
   const rows = statementRows(periods, fields);
   return (
-    <table style={{ width: "100%", borderCollapse: "collapse", fontSize: "0.9rem" }}>
-      <thead>
-        <tr>
-          <th style={{ textAlign: "left" }}></th>
-          {cols.map((c) => <th key={c} style={{ textAlign: "right", padding: "4px 8px" }}>{c}</th>)}
-        </tr>
-      </thead>
-      <tbody>
-        {rows.map((r) => (
-          <tr key={r.label}>
-            <td style={{ color: "#555", padding: "4px 8px" }}><TermInfo label={r.label} /></td>
-            {r.values.map((v, i) => (
-              <td key={i} style={{ textAlign: "right", padding: "4px 8px" }}>{v}</td>
-            ))}
+    <div className="table-scroll">
+      <table className="tbl">
+        <thead>
+          <tr>
+            <th></th>
+            {cols.map((c) => <th key={c} className="num">{c}</th>)}
           </tr>
-        ))}
-      </tbody>
-    </table>
+        </thead>
+        <tbody>
+          {rows.map((r) => (
+            <tr key={r.label}>
+              <td style={{ color: "var(--ink-2)", fontWeight: 500, whiteSpace: "nowrap" }}><TermInfo label={r.label} /></td>
+              {r.values.map((v, i) => (
+                <td key={i} className="num">{v}</td>
+              ))}
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </div>
   );
 }

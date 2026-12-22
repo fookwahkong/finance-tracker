@@ -7,6 +7,7 @@ import {
 } from "../api/travel";
 import { queryKeys } from "../api/queryKeys";
 import { linksForClaims } from "../lib/claims";
+import ConfirmDialog from "../components/ConfirmDialog";
 import TripPicker from "./Travel/TripPicker";
 import TripDialog from "./Travel/TripDialog";
 import TravelOverview from "./Travel/Overview";
@@ -23,6 +24,9 @@ export default function Travel() {
   const [dialogFor, setDialogFor] = useState(null); // null | "new" | group
   const [saving, setSaving] = useState(false);
   const [dialogError, setDialogError] = useState("");
+  const [pendingDelete, setPendingDelete] = useState(null);
+  const [deleting, setDeleting] = useState(false);
+  const [deleteError, setDeleteError] = useState("");
   const queryClient = useQueryClient();
 
   // The same three query keys the Spending tab uses. Sharing the cache is what
@@ -79,14 +83,26 @@ export default function Travel() {
     }
   }
 
-  async function removeTrip(group) {
-    const confirmed = window.confirm(
-      `Delete the '${group.name}' trip? Your transactions stay in Spending — only the grouping is removed.`,
-    );
-    if (!confirmed) return;
-    await deleteTravelGroup(group.id);
-    setSelectedId(null);
-    reloadGroups();
+  function removeTrip(group) {
+    setDeleteError("");
+    setPendingDelete(group);
+  }
+
+  async function confirmRemoveTrip() {
+    if (!pendingDelete) return;
+    setDeleting(true);
+    setDeleteError("");
+    try {
+      await deleteTravelGroup(pendingDelete.id);
+      setPendingDelete(null);
+      setSelectedId(null);
+      reloadGroups();
+    } catch (err) {
+      const detail = err?.response?.data?.detail;
+      setDeleteError(typeof detail === "string" ? detail : "Unable to delete this trip.");
+    } finally {
+      setDeleting(false);
+    }
   }
 
   const shared = {
@@ -102,6 +118,13 @@ export default function Travel() {
 
   return (
     <>
+      {groupsLoading && (
+        <section className="card skeleton-stack" aria-busy="true" aria-label="Loading trips">
+          <div className="skeleton skeleton-title" />
+          <div className="skeleton" style={{ height: 112, borderRadius: 12 }} />
+        </section>
+      )}
+
       {groups.length > 0 && (
         <TripPicker
           groups={groups}
@@ -117,12 +140,12 @@ export default function Travel() {
       {groups.length === 0 && !groupsLoading && (
         <section className="card">
           <div className="empty">
-            <div style={{ fontSize: 34, marginBottom: 10 }}>✈</div>
-            <div style={{ fontWeight: 700, color: "var(--ink)", marginBottom: 6 }}>No trips yet</div>
-            <div style={{ marginBottom: 18 }}>
+            <div style={{ fontSize: 32, marginBottom: 4 }} aria-hidden="true">✈</div>
+            <div className="empty-title">No trips yet</div>
+            <div className="empty-desc">
               Create one and everything you spent between those dates lands here automatically.
             </div>
-            <button type="button" className="btn btn-primary" onClick={() => { setDialogFor("new"); setDialogError(""); }}>
+            <button type="button" className="btn btn-primary" style={{ marginTop: 8 }} onClick={() => { setDialogFor("new"); setDialogError(""); }}>
               + New trip
             </button>
           </div>
@@ -131,11 +154,13 @@ export default function Travel() {
 
       {selected && (
         <>
-          <div className="tabbar">
+          <div className="tabbar" role="tablist" aria-label="Trip sections">
             {TABS.map((t) => (
               <button
                 key={t.id}
                 type="button"
+                role="tab"
+                aria-selected={tab === t.id}
                 className={`tab${tab === t.id ? " is-active" : ""}`}
                 onClick={() => setTab(t.id)}
               >
@@ -160,6 +185,17 @@ export default function Travel() {
           onSubmit={submitTrip}
         />
       )}
+
+      <ConfirmDialog
+        open={pendingDelete !== null}
+        title={`Delete '${pendingDelete?.name}' trip?`}
+        body={`Delete the '${pendingDelete?.name}' trip? Your transactions stay in Spending — only the grouping is removed.`}
+        confirmLabel="Delete"
+        busy={deleting}
+        error={deleteError}
+        onConfirm={confirmRemoveTrip}
+        onCancel={() => { setPendingDelete(null); setDeleteError(""); }}
+      />
     </>
   );
 }

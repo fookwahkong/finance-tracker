@@ -57,10 +57,21 @@ export default function HoldingsTable({
               p.value != null && p.costBasis ? ((p.value - p.costBasis) / p.costBasis) * 100 : null;
             const weight = p.value != null && totalValue ? (p.value / totalValue) * 100 : null;
             return (
-              <tr key={p.ticker} className="holdings-row" onClick={() => onOpen(p.ticker)}>
+              <tr
+                key={p.ticker}
+                className="holdings-row"
+                onClick={() => onOpen(p.ticker)}
+              >
                 <td className="sym-cell">
-                  <span className="sym-ticker">{p.ticker}</span>
-                  <span className="sym-name">{names[p.ticker] || ""}</span>
+                  <button
+                    type="button"
+                    className="sym-link"
+                    style={{ appearance: "none", border: "none", background: "none", padding: 0, textAlign: "left", cursor: "pointer", font: "inherit" }}
+                    onClick={(e) => { e.stopPropagation(); onOpen(p.ticker); }}
+                  >
+                    <span className="sym-ticker">{p.ticker}</span>
+                    <span className="sym-name">{names[p.ticker] || ""}</span>
+                  </button>
                 </td>
                 <td className="num">{p.price == null ? DASH : money(p.price)}</td>
                 <td className="num">{p.value == null ? DASH : money(p.value)}</td>

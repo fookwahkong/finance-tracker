@@ -34,7 +34,12 @@ export default function NewsStories({ tickers }) {
     <section className="news">
       <h2 className="news-title">News from your holdings</h2>
       <div className="news-sub">Stories that mention what you own</div>
-      {status === "loading" && <div className="news-note">Loading news…</div>}
+      {status === "loading" && (
+        <div className="skeleton-stack" aria-busy="true" aria-label="Loading news">
+          <div className="skeleton skeleton-line" style={{ width: "75%", height: 20 }} />
+          <div className="skeleton skeleton-line" style={{ width: "60%", height: 20 }} />
+        </div>
+      )}
       {status === "ok" && items.length === 0 && (
         <div className="news-note">No recent stories mention your holdings.</div>
       )}

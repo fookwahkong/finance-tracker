@@ -1,5 +1,4 @@
 import { useMemo, useRef, useState } from "react";
-import { createPortal } from "react-dom";
 import { useQuery } from "@tanstack/react-query";
 import { parseStatement, importStatement, getCategories } from "../api/client";
 import { queryKeys } from "../api/queryKeys";
@@ -61,8 +60,9 @@ export default function Import() {
     setRows((rs) => rs.map((r, idx) => (idx === i ? { ...r, [field]: value } : r)));
   }
 
-  function clearAll() {
-    setRows([]); setFileName(""); setError(""); setDone("");
+  function clearAll({ keepDone = false } = {}) {
+    setRows([]); setFileName(""); setError("");
+    if (!keepDone) setDone("");
     if (fileRef.current) fileRef.current.value = "";
   }
 
@@ -75,8 +75,8 @@ export default function Import() {
       }));
     try {
       const res = await importStatement(payload);
+      clearAll({ keepDone: true });
       setDone(`Imported ${res.inserted} transactions.`);
-      clearAll();
     } catch (err) {
       setError(err.response?.data?.detail || "Import failed.");
     } finally {
@@ -105,7 +105,7 @@ export default function Import() {
         {done && <div className="form-ok" role="status">{done}</div>}
         <div style={{ display: "flex", alignItems: "center", gap: 12, flexWrap: "wrap" }}>
           <label className="btn btn-outline" style={{ cursor: busy ? "default" : "pointer" }}>
-            {busy ? "Working…" : "Choose PDF"}
+            {busy ? (importing ? "Importing…" : "Parsing statement…") : "Choose PDF"}
             <input
               ref={fileRef}
               type="file"
@@ -117,11 +117,18 @@ export default function Import() {
           </label>
           {fileName && <span className="row-sub">{fileName}</span>}
           {rows.length > 0 && (
-            <button type="button" className="btn btn-ghost" style={{ marginLeft: "auto" }} onClick={clearAll} disabled={busy}>
+            <button type="button" className="btn btn-ghost" style={{ marginLeft: "auto" }} onClick={() => clearAll()} disabled={busy}>
               Clear
             </button>
           )}
         </div>
+        {busy && !importing && (
+          <div className="skeleton-stack" style={{ marginTop: 16 }} aria-busy="true" aria-label="Parsing PDF statement">
+            <div className="skeleton skeleton-line" style={{ width: "60%" }} />
+            <div className="skeleton skeleton-line" style={{ height: 36 }} />
+            <div className="skeleton skeleton-line" style={{ height: 36 }} />
+          </div>
+        )}
       </section>
 
       {rows.length > 0 && (
@@ -154,81 +161,82 @@ export default function Import() {
           <section className="card">
             <div className="card-head">
               <div className="card-title">Review Transactions</div>
-              <span className="pill" style={{ marginLeft: "auto" }}>{selectedCount} of {rows.length} selected</span>
+              <span className="pill tnum" style={{ marginLeft: "auto" }}>{selectedCount} of {rows.length} selected</span>
             </div>
-            <table className="tbl">
-              <thead>
-                <tr>
-                  <th style={{ width: 40 }}></th>
-                  <th>Date</th>
-                  <th>Item</th>
-                  <th>Source</th>
-                  <th>Category</th>
-                  <th className="num">Amount</th>
-                </tr>
-              </thead>
-              <tbody>
-                {rows.map((r, i) => {
-                  const income = r.amount > 0;
-                  const isNew = r.category && !knownNames.has(r.category);
-                  return (
-                    <tr key={i} style={{ opacity: r.include ? 1 : 0.45 }}>
-                      <td>
-                        <input
-                          type="checkbox"
-                          checked={r.include}
-                          onChange={(e) => update(i, "include", e.target.checked)}
-                        />
-                      </td>
-                      <td style={{ color: "var(--muted)" }}>{r.date}</td>
-                      <td>
-                        <input
-                          className="input"
-                          value={r.item}
-                          onChange={(e) => update(i, "item", e.target.value)}
-                        />
-                      </td>
-                      <td>{r.source ? <span className="chip">{sourceLabel(r.source)}</span> : <span className="row-sub">—</span>}</td>
-                      <td>
-                        <span style={{ display: "inline-flex", alignItems: "center", gap: 8 }}>
-                          <select
-                            className="select"
-                            value={r.category}
-                            onChange={(e) => update(i, "category", e.target.value)}
-                          >
-                            <option value="">Uncategorized</option>
-                            {categoryOptions.map((name) => (
-                              <option key={name} value={name}>{name}</option>
-                            ))}
-                          </select>
-                          {isNew && <span className="chip">NEW</span>}
-                        </span>
-                      </td>
-                      <td className="num" style={{ fontWeight: 700, color: income ? "var(--green)" : "var(--ink)" }}>
-                        {signed(r.amount)}
-                      </td>
-                    </tr>
-                  );
-                })}
-              </tbody>
-            </table>
+            <div className="table-scroll">
+              <table className="tbl">
+                <thead>
+                  <tr>
+                    <th style={{ width: 36 }}></th>
+                    <th>Date</th>
+                    <th>Item</th>
+                    <th>Source</th>
+                    <th>Category</th>
+                    <th className="num">Amount</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {rows.map((r, i) => {
+                    const income = r.amount > 0;
+                    const isNew = r.category && !knownNames.has(r.category);
+                    return (
+                      <tr key={i} style={{ opacity: r.include ? 1 : 0.45 }}>
+                        <td>
+                          <input
+                            type="checkbox"
+                            aria-label={`Include ${r.item}`}
+                            checked={r.include}
+                            disabled={busy}
+                            onChange={(e) => update(i, "include", e.target.checked)}
+                          />
+                        </td>
+                        <td className="tnum" style={{ color: "var(--muted)", whiteSpace: "nowrap" }}>{r.date}</td>
+                        <td style={{ minWidth: 180 }}>
+                          <input
+                            className="input"
+                            aria-label={`Item name for row ${i + 1}`}
+                            value={r.item}
+                            disabled={busy}
+                            onChange={(e) => update(i, "item", e.target.value)}
+                          />
+                        </td>
+                        <td>{r.source ? <span className="chip">{sourceLabel(r.source)}</span> : <span className="row-sub">—</span>}</td>
+                        <td style={{ minWidth: 170 }}>
+                          <span style={{ display: "inline-flex", alignItems: "center", gap: 8 }}>
+                            <select
+                              className="select"
+                              aria-label={`Category for ${r.item}`}
+                              value={r.category}
+                              disabled={busy}
+                              onChange={(e) => update(i, "category", e.target.value)}
+                            >
+                              <option value="">Uncategorized</option>
+                              {categoryOptions.map((name) => (
+                                <option key={name} value={name}>{name}</option>
+                              ))}
+                            </select>
+                            {isNew && <span className="chip">NEW</span>}
+                          </span>
+                        </td>
+                        <td className="num" style={{ fontWeight: 700, color: income ? "var(--green)" : "var(--ink)" }}>
+                          {signed(r.amount)}
+                        </td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </div>
             <div className="modal-actions">
-              <button type="button" className="btn btn-outline" onClick={clearAll} disabled={busy}>
+              <button type="button" className="btn btn-outline" onClick={() => clearAll()} disabled={busy}>
                 Cancel
               </button>
               <button type="button" className="btn btn-primary" onClick={onImport} disabled={busy || selectedCount === 0}>
-                {busy ? "Importing…" : `Import ${selectedCount} selected`}
+                {importing ? "Importing…" : `Import ${selectedCount} selected`}
               </button>
             </div>
           </section>
         </>
-      )}
-
-      {importing && createPortal(
-        <div className="loading-overlay" role="alert" aria-busy="true">
-          <div className="spinner" />
-        </div>,
-        document.body
       )}
     </>
   );

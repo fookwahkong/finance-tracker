@@ -15,7 +15,18 @@ import StockRoute from "./pages/Investments/StockRoute";
 export default function App() {
   const { session, loading } = useAuth();
 
-  if (loading) return null;
+  if (loading) {
+    return (
+      <div className="login-shell" aria-busy="true" aria-label="Loading">
+        <div className="login-card skeleton-stack">
+          <div className="skeleton skeleton-title" />
+          <div className="skeleton skeleton-line" style={{ width: "75%" }} />
+          <div className="skeleton skeleton-line" style={{ height: 40, marginTop: 12 }} />
+          <div className="skeleton skeleton-line" style={{ height: 40 }} />
+        </div>
+      </div>
+    );
+  }
   if (!session) return <Login />;
 
   return (

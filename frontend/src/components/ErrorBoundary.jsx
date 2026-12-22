@@ -18,10 +18,16 @@ export default class ErrorBoundary extends React.Component {
   render() {
     if (this.state.hasError) {
       return (
-        <div role="alert" style={{ padding: "2rem", textAlign: "center" }}>
-          <h2>Something went wrong.</h2>
-          <p>Try reloading the page. If it keeps happening, please report it.</p>
-          <button onClick={() => window.location.reload()}>Reload</button>
+        <div className="login-shell">
+          <div className="login-card" role="alert" style={{ textAlign: "center" }}>
+            <h2 style={{ fontSize: 20, fontWeight: 700, marginBottom: 8 }}>Something went wrong.</h2>
+            <p style={{ color: "var(--muted)", marginBottom: 18 }}>
+              Try reloading the page. If it keeps happening, please report it.
+            </p>
+            <button type="button" className="btn btn-primary" onClick={() => window.location.reload()}>
+              Reload
+            </button>
+          </div>
         </div>
       );
     }

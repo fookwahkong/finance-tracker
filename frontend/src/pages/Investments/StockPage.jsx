@@ -46,14 +46,17 @@ export default function StockPage({ symbol }) {
   }, [symbol]);
 
   return (
-    <div>
-      <PriceHeader
-        symbol={symbol}
-        aggregates={sections.aggregates}
-        range={range}
-        onRange={setRange}
-      />
-      <PriceChart aggregates={sections.aggregates} range={range} />
+    <div className="invest-page">
+      <section className="card">
+        <PriceHeader
+          symbol={symbol}
+          profile={sections.profile}
+          aggregates={sections.aggregates}
+          range={range}
+          onRange={setRange}
+        />
+        <PriceChart aggregates={sections.aggregates} range={range} />
+      </section>
       <Tabs active={tab} onChange={setTab} />
       {tab === "overview" && (
         <OverviewTab
@@ -65,14 +68,24 @@ export default function StockPage({ symbol }) {
           news={sections.news}
         />
       )}
-      {tab === "analysis" && <AnalysisTab symbol={symbol} aggregates={sections.aggregates} ratios={sections.ratios} />}
-      {tab === "earnings" && <EarningsTab earnings={sections.earnings} />}
+      {tab === "analysis" && (
+        <section className="card">
+          <AnalysisTab symbol={symbol} aggregates={sections.aggregates} ratios={sections.ratios} />
+        </section>
+      )}
+      {tab === "earnings" && (
+        <section className="card">
+          <EarningsTab earnings={sections.earnings} />
+        </section>
+      )}
       {tab === "financials" && (
-        <FinancialsTab
-          income={sections.income}
-          balance={sections.balance}
-          cashflow={sections.cashflow}
-        />
+        <section className="card">
+          <FinancialsTab
+            income={sections.income}
+            balance={sections.balance}
+            cashflow={sections.cashflow}
+          />
+        </section>
       )}
     </div>
   );
