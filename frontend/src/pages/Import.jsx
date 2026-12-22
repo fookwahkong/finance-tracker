@@ -1,18 +1,30 @@
 import { useMemo, useRef, useState } from "react";
-import { useQuery } from "@tanstack/react-query";
-import { parseStatement, importStatement, getCategories } from "../api/client";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { parseStatement, importStatement, getCategories, getTransactions } from "../api/client";
 import { queryKeys } from "../api/queryKeys";
-import { signed } from "../lib/format";
+import { roundCents, signed } from "../lib/format";
 
 const SOURCE_LABELS = {
   cash: "Cash", paynow: "PayNow", paylah: "PayLah", card: "Card", giro: "GIRO",
 };
 const sourceLabel = (s) => SOURCE_LABELS[s] || s;
 
+export function transactionFingerprint({ date, amount, item }) {
+  const iso = String(date || "").slice(0, 10);
+  const amt = roundCents(amount).toFixed(2);
+  const name = String(item || "").trim().toLowerCase().replace(/\s+/g, " ");
+  return `${iso}|${amt}|${name}`;
+}
+
 export default function Import() {
+  const queryClient = useQueryClient();
   const { data: categories = [] } = useQuery({
     queryKey: queryKeys.categories,
     queryFn: getCategories,
+  });
+  const { data: existingTransactions = [] } = useQuery({
+    queryKey: queryKeys.transactions("all"),
+    queryFn: () => getTransactions(),
   });
   const [rows, setRows] = useState([]);
   const [fileName, setFileName] = useState("");
@@ -23,6 +35,10 @@ export default function Import() {
   const fileRef = useRef(null);
 
   const knownNames = useMemo(() => new Set(categories.map((c) => c.name)), [categories]);
+  const existingFingerprints = useMemo(
+    () => new Set(existingTransactions.map(transactionFingerprint)),
+    [existingTransactions]
+  );
 
   // Full dropdown list: existing categories plus any new ones the LLM proposed
   // (or the user typed) across the parsed rows.
@@ -39,11 +55,18 @@ export default function Import() {
     setBusy(true); setError(""); setDone("");
     try {
       const data = await parseStatement(file);
-      setRows(data.rows.map((r) => ({
-        ...r,
-        category: r.suggested_category || "",
-        include: true,
-      })));
+      const seenInFile = new Set();
+      setRows(data.rows.map((r) => {
+        const fp = transactionFingerprint(r);
+        const possibleDuplicate = existingFingerprints.has(fp) || seenInFile.has(fp);
+        seenInFile.add(fp);
+        return {
+          ...r,
+          category: r.suggested_category || "",
+          possibleDuplicate,
+          include: !possibleDuplicate,
+        };
+      }));
     } catch (err) {
       setError(
         err.status === 429
@@ -75,6 +98,8 @@ export default function Import() {
       }));
     try {
       const res = await importStatement(payload);
+      queryClient.invalidateQueries({ queryKey: ["transactions"] });
+      queryClient.invalidateQueries({ queryKey: queryKeys.categories });
       clearAll({ keepDone: true });
       setDone(`Imported ${res.inserted} transactions.`);
     } catch (err) {
@@ -86,6 +111,7 @@ export default function Import() {
 
   const included = rows.filter((r) => r.include);
   const selectedCount = included.length;
+  const duplicateCount = rows.filter((r) => r.possibleDuplicate).length;
   const newCatCount = new Set(
     included.map((r) => r.category).filter((c) => c && !knownNames.has(c))
   ).size;
@@ -99,7 +125,7 @@ export default function Import() {
           <div className="card-title">Import Statement</div>
         </div>
         <p style={{ margin: "0 0 14px", color: "var(--muted)", fontSize: 14 }}>
-          Upload a digital DBS/POSB PDF statement to extract transactions, review them, and import.
+          Upload a digital DBS/POSB PDF statement to extract transactions, automatically detect duplicates, review, and import.
         </p>
         {error && <div className="form-error" role="alert">{error}</div>}
         {done && <div className="form-ok" role="status">{done}</div>}
@@ -133,6 +159,22 @@ export default function Import() {
 
       {rows.length > 0 && (
         <>
+          {duplicateCount > 0 && (
+            <div
+              role="status"
+              style={{
+                padding: "12px 16px",
+                borderRadius: "var(--radius-md)",
+                background: "var(--amber-soft)",
+                color: "var(--amber)",
+                fontSize: 13.5,
+                fontWeight: 500,
+              }}
+            >
+              Detected and unchecked {duplicateCount} possible duplicate{duplicateCount === 1 ? "" : "s"} already in your records. Re-check any row if it was a separate purchase.
+            </div>
+          )}
+
           {/* Summary */}
           <div className="grid-4">
             <div className="stat">
@@ -180,7 +222,7 @@ export default function Import() {
                     const income = r.amount > 0;
                     const isNew = r.category && !knownNames.has(r.category);
                     return (
-                      <tr key={i} style={{ opacity: r.include ? 1 : 0.45 }}>
+                      <tr key={i} style={{ opacity: r.include ? 1 : 0.5 }}>
                         <td>
                           <input
                             type="checkbox"
@@ -191,14 +233,17 @@ export default function Import() {
                           />
                         </td>
                         <td className="tnum" style={{ color: "var(--muted)", whiteSpace: "nowrap" }}>{r.date}</td>
-                        <td style={{ minWidth: 180 }}>
-                          <input
-                            className="input"
-                            aria-label={`Item name for row ${i + 1}`}
-                            value={r.item}
-                            disabled={busy}
-                            onChange={(e) => update(i, "item", e.target.value)}
-                          />
+                        <td style={{ minWidth: 200 }}>
+                          <div style={{ display: "flex", flexDirection: "column", gap: 4 }}>
+                            <input
+                              className="input"
+                              aria-label={`Item name for row ${i + 1}`}
+                              value={r.item}
+                              disabled={busy}
+                              onChange={(e) => update(i, "item", e.target.value)}
+                            />
+                            {r.possibleDuplicate && <span className="dup-badge" style={{ alignSelf: "flex-start" }}>Possible duplicate</span>}
+                          </div>
                         </td>
                         <td>{r.source ? <span className="chip">{sourceLabel(r.source)}</span> : <span className="row-sub">—</span>}</td>
                         <td style={{ minWidth: 170 }}>

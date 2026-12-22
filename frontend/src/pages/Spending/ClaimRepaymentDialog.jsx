@@ -1,9 +1,7 @@
-import { useRef, useState } from "react";
+import { useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import { money, monthLabel } from "../../lib/format";
+import { money, monthLabel, roundCents } from "../../lib/format";
 import { useModalFocus } from "../../hooks/useModalFocus";
-
-const cents = (value) => Math.round(Number(value) * 100) / 100;
 
 const MONTHS = [
   { value: "01", label: "Jan" }, { value: "02", label: "Feb" }, { value: "03", label: "Mar" },
@@ -20,12 +18,44 @@ function filterCredits(credits, year, month) {
   });
 }
 
+function daysBetween(isoA, isoB) {
+  if (!isoA || !isoB) return null;
+  const a = Date.parse(`${String(isoA).slice(0, 10)}T00:00:00Z`);
+  const b = Date.parse(`${String(isoB).slice(0, 10)}T00:00:00Z`);
+  if (Number.isNaN(a) || Number.isNaN(b)) return null;
+  return Math.abs(Math.round((a - b) / 86400000));
+}
+
+export function rankRepaymentMatches(credits, person, claimDate) {
+  const remaining = Math.max(0, roundCents(Number(person?.shareAmount || 0) - Number(person?.received || 0)));
+  const firstName = String(person?.name || "").trim().toLowerCase().split(/\s+/)[0] || "";
+
+  return credits
+    .map((credit) => {
+      let score = 0;
+      const reasons = [];
+      const exactAmount = remaining > 0 && Math.abs(Number(credit.available) - remaining) < 0.01;
+      const nameHit = firstName.length >= 2 && String(credit.item || "").toLowerCase().includes(firstName);
+      const diffDays = daysBetween(credit.date, claimDate);
+      const recent = diffDays != null && diffDays <= 14;
+
+      if (exactAmount) { score += 3; reasons.push("Exact amount"); }
+      if (nameHit) { score += 2; reasons.push("Name match"); }
+      if (recent) { score += 1; }
+      return { credit, score, badge: score >= 3 ? "Best match" : score >= 2 ? "Suggested" : null, reasons };
+    })
+    .filter((entry) => entry.score >= 2)
+    .sort((a, b) => b.score - a.score)
+    .slice(0, 3);
+}
+
 export default function ClaimRepaymentDialog({
   credits,
   initialCreditId,
   participant,
   participants,
   claimMonth,
+  claimDate,
   years = [],
   saving = false,
   serverError = "",
@@ -44,10 +74,17 @@ export default function ClaimRepaymentDialog({
 
   const remainingFor = (person) => Math.max(0, Number(person.shareAmount || 0) - Number(person.received || 0));
 
-  const firstCredit = filteredCredits.find((credit) => credit.id === initialCreditId) || filteredCredits[0];
+  const suggestions = useMemo(
+    () => rankRepaymentMatches(filteredCredits, effectiveParticipant, claimDate),
+    [filteredCredits, effectiveParticipant, claimDate]
+  );
+
+  const firstCredit = filteredCredits.find((credit) => credit.id === initialCreditId)
+    || suggestions[0]?.credit
+    || filteredCredits[0];
   const [creditId, setCreditId] = useState(firstCredit?.id || "");
   const [amount, setAmount] = useState(() => (
-    firstCredit ? cents(Math.min(firstCredit.available, remainingFor(effectiveParticipant))).toFixed(2) : ""
+    firstCredit ? roundCents(Math.min(firstCredit.available, remainingFor(effectiveParticipant))).toFixed(2) : ""
   ));
   const [validationError, setValidationError] = useState("");
   const dialogRef = useRef(null);
@@ -55,9 +92,10 @@ export default function ClaimRepaymentDialog({
   useModalFocus(dialogRef, creditRef, onClose, { blocked: saving });
 
   function applyDefaults(person, nextCredits) {
-    const credit = nextCredits[0];
+    const ranked = rankRepaymentMatches(nextCredits, person, claimDate);
+    const credit = ranked[0]?.credit || nextCredits[0];
     setCreditId(credit?.id || "");
-    setAmount(credit ? cents(Math.min(credit.available, remainingFor(person))).toFixed(2) : "");
+    setAmount(credit ? roundCents(Math.min(credit.available, remainingFor(person))).toFixed(2) : "");
     setValidationError("");
   }
 
@@ -80,7 +118,7 @@ export default function ClaimRepaymentDialog({
   function changeCredit(nextCreditId) {
     const credit = filteredCredits.find((item) => item.id === nextCreditId);
     setCreditId(nextCreditId);
-    setAmount(credit ? cents(Math.min(credit.available, remainingFor(effectiveParticipant))).toFixed(2) : "");
+    setAmount(credit ? roundCents(Math.min(credit.available, remainingFor(effectiveParticipant))).toFixed(2) : "");
     setValidationError("");
   }
 
@@ -119,6 +157,27 @@ export default function ClaimRepaymentDialog({
         </div>
         <form onSubmit={submit}>
           {(serverError || validationError) && <div className="form-error" role="alert">{serverError || validationError}</div>}
+
+          {suggestions.length > 0 && (
+            <div className="match-suggestions" aria-label="Suggested repayment matches">
+              <div className="field-label">Suggested matches</div>
+              {suggestions.map(({ credit, badge }) => (
+                <button
+                  key={credit.id}
+                  type="button"
+                  className={`match-suggestion-btn${creditId === credit.id ? " is-selected" : ""}`}
+                  onClick={() => changeCredit(credit.id)}
+                >
+                  <span style={{ minWidth: 0, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
+                    <strong>{credit.item}</strong>{" "}
+                    <span className="row-sub tnum">· {credit.date} · {money(credit.available)}</span>
+                  </span>
+                  {badge && <span className="match-pill">{badge}</span>}
+                </button>
+              ))}
+            </div>
+          )}
+
           <div className="form-grid modal-form-grid">
             {showPicker && (
               <div className="field">
