@@ -1,5 +1,4 @@
 import importlib
-import logging
 
 import structlog
 
@@ -24,19 +23,22 @@ def test_sentry_not_initialized_without_dsn(monkeypatch):
     monkeypatch.delenv("SENTRY_DSN", raising=False)
     import sentry_sdk
 
+    sentry_sdk.init()
     importlib.reload(log_config)
     log_config.configure_logging()
     # No DSN => Sentry client is not active
-    assert sentry_sdk.Hub.current.client is None
+    assert not sentry_sdk.get_client().is_active()
 
 
 def test_sentry_initialized_with_dsn(monkeypatch):
     monkeypatch.setenv("SENTRY_DSN", "https://public@example.glitchtip.test/1")
-    importlib.reload(log_config)
-    log_config.configure_logging()
     import sentry_sdk
 
-    assert sentry_sdk.Hub.current.client is not None
+    importlib.reload(log_config)
+    log_config.configure_logging()
+
+    assert sentry_sdk.get_client().is_active()
     # cleanup for other tests
+    sentry_sdk.init()
     monkeypatch.delenv("SENTRY_DSN", raising=False)
     importlib.reload(log_config)
