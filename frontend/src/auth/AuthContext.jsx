@@ -2,6 +2,7 @@ import { createContext, useContext, useEffect, useState } from "react";
 import { supabase } from "../lib/supabase";
 
 const AuthCtx = createContext(null);
+const API_BASE = import.meta.env.VITE_BACKEND_URL || "";
 
 export function AuthProvider({ children }) {
   const [session, setSession] = useState(null);
@@ -16,11 +17,24 @@ export function AuthProvider({ children }) {
     return () => data.subscription.unsubscribe();
   }, []);
 
-  const signInDemo = () =>
-    supabase.auth.signInWithPassword({
-      email: import.meta.env.VITE_DEMO_EMAIL,
-      password: import.meta.env.VITE_DEMO_PASSWORD,
-    });
+  const signInDemo = async () => {
+    try {
+      const res = await fetch(`${API_BASE}/api/demo/session`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+      });
+      const body = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        return { error: { message: body.detail || "Unable to start demo session." } };
+      }
+      return await supabase.auth.setSession({
+        access_token: body.access_token,
+        refresh_token: body.refresh_token,
+      });
+    } catch {
+      return { error: { message: "Unable to reach the server for demo sign-in." } };
+    }
+  };
 
   const signOut = () => supabase.auth.signOut();
 

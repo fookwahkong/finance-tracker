@@ -1,4 +1,4 @@
-import { money } from "../../../lib/format";
+import { usd } from "../../../lib/format";
 import { rsi, range52w, peFlag, pegFlag } from "../lib/indicators";
 import BullBearCard from "./BullBearCard";
 import Section from "./Section";
@@ -34,9 +34,9 @@ function Range52w({ bars }) {
         }} />
       </div>
       <div style={{ display: "flex", justifyContent: "space-between", fontSize: 12, color: "var(--muted-2)", marginTop: 4 }}>
-        <span>{money(r.low)}</span>
+        <span>{usd(r.low)}</span>
         <span>{(r.position * 100).toFixed(0)}% of range</span>
-        <span>{money(r.high)}</span>
+        <span>{usd(r.high)}</span>
       </div>
     </div>
   );

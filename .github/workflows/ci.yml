@@ -22,7 +22,17 @@ jobs:
       - name: Ruff format check
         run: ruff format --check .
       - name: Pytest
-        run: pytest -q
+        run: |
+          pytest -q --tb=short --junitxml=pytest-results.xml || (
+            python3 -c '
+          import xml.etree.ElementTree as ET
+          for tc in ET.parse("pytest-results.xml").findall(".//testcase"):
+              for f in list(tc.findall("failure")) + list(tc.findall("error")):
+                  msg = (f.get("message") or (f.text or "").strip()).replace("\n", " | ")[:400]
+                  print(f"::error title={tc.get(\"classname\")}.{tc.get(\"name\")}::{msg}")
+          '
+            exit 1
+          )
 
   frontend:
     runs-on: ubuntu-latest

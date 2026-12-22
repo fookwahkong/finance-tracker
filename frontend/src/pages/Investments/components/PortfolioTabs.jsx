@@ -1,6 +1,6 @@
 const TABS = [
   { key: "investments", label: "Investments" },
-  { key: "insights", label: "Insights", pill: "New" },
+  { key: "insights", label: "Insights" },
   { key: "transactions", label: "Transactions" },
 ];
 
@@ -17,7 +17,6 @@ export default function PortfolioTabs({ active, onChange }) {
           onClick={() => onChange(t.key)}
         >
           {t.label}
-          {t.pill && <span className="ptab-pill">{t.pill}</span>}
         </button>
       ))}
     </div>

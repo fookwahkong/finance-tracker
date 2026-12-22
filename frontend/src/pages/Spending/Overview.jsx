@@ -4,7 +4,7 @@ import {
   createTransaction, updateTransaction, deleteTransaction, getFxRate,
 } from "../../api/client";
 import { createClaim, linkCredit, settleClaim, reopenClaim, deleteClaim } from "../../api/claims";
-import { money, signed, sgd, currentMonth, colorFor, donutGradient } from "../../lib/format";
+import { money, signed, sgd, signedForeign, currentMonth, colorFor, donutGradient } from "../../lib/format";
 import { emojiFor } from "../../lib/categories";
 import { monthPeriod, yearsInData } from "../../lib/aggregate";
 import { applyClaimAdjustments, receivedTotal, variance, allocatedByCredit, claimCreatePayload, linksForClaims, participantBalance, participantsForClaim } from "../../lib/claims";
@@ -681,10 +681,10 @@ export default function Overview({
                           </div>
                           <div className="amount-cell">
                             <div className="row-name" style={{ color: income ? "var(--green)" : "var(--ink)" }}>
-                              {t.currency === "CNY" ? signed(t.foreign_amount, "¥") : signed(displayAmount)}
+                              {signed(displayAmount)}
                             </div>
-                            {t.currency === "CNY" && (
-                              <div className="tnum" style={{ fontSize: 11.5, color: "var(--muted)" }}>{sgd(displayAmount)}</div>
+                            {t.currency && t.currency !== "SGD" && t.foreign_amount != null && (
+                              <div className="fx-sub">{signedForeign(t.foreign_amount, t.currency)}</div>
                             )}
                           </div>
                           <div className="dd" style={{ flex: "none" }}>

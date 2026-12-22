@@ -1,31 +1,38 @@
-import { money } from "../../../lib/format";
+import { money, usd, signed } from "../../../lib/format";
 import { useTickerNames } from "../hooks/useTickerNames";
 import ColumnSettings from "./ColumnSettings";
 import RowMenu from "./RowMenu";
 
 const DASH = "—";
 
-// Change / Total gain-loss show bare numbers ("-11.86"), not currency — the
-// column heading already establishes the unit, and the sign is what's being
-// read. That's why these don't use format.js `signed`, which prepends "$".
-const bare = (v) => (v >= 0 ? "+" : "-") + Math.abs(v).toFixed(2);
-const pct = (v) => (v == null ? "" : `(${v >= 0 ? "+" : "-"}${Math.abs(v).toFixed(2)}%)`);
+const pct = (v) => (v == null ? "" : `(${v >= 0 ? "+" : "−"}${Math.abs(v).toFixed(2)}%)`);
 const tone = (v) => (v == null ? "var(--muted)" : v >= 0 ? "var(--green)" : "var(--red)");
 // Fractional share counts carry float noise; 1.8110000000000002 → 1.811.
 const qty = (n) => String(Number(n.toFixed(4)));
 
-function DeltaCell({ value, percent }) {
+function DeltaCell({ value, percent, fxRate }) {
   if (value == null) return <td className="num">{DASH}</td>;
+  const primary = fxRate ? signed(value * fxRate) : signed(value, "US$");
   return (
     <td className="num" style={{ color: tone(value) }}>
-      <span className="cell-main">{bare(value)}</span>
+      <span className="cell-main">{primary}</span>
       <span className="cell-sub">{pct(percent)}</span>
     </td>
   );
 }
 
+function DualUsdCell({ value, fxRate }) {
+  if (value == null) return <td className="num">{DASH}</td>;
+  return (
+    <td className="num">
+      <span className="cell-main">{fxRate ? money(value * fxRate) : usd(value)}</span>
+      {fxRate && <span className="cell-sub">{usd(value)}</span>}
+    </td>
+  );
+}
+
 export default function HoldingsTable({
-  enriched, totalValue, columns, onColumnsChange, onOpen, onDelete,
+  enriched, totalValue, columns, onColumnsChange, onOpen, onDelete, fxRate = null,
 }) {
   const names = useTickerNames(enriched.map((p) => p.ticker));
   if (!enriched.length) return null;
@@ -73,15 +80,15 @@ export default function HoldingsTable({
                     <span className="sym-name">{names[p.ticker] || ""}</span>
                   </button>
                 </td>
-                <td className="num">{p.price == null ? DASH : money(p.price)}</td>
-                <td className="num">{p.value == null ? DASH : money(p.value)}</td>
-                {columns.change && <DeltaCell value={p.dayChange} percent={dayPct} />}
-                {columns.gain && <DeltaCell value={p.totalReturn} percent={retPct} />}
+                <DualUsdCell value={p.price} fxRate={fxRate} />
+                <DualUsdCell value={p.value} fxRate={fxRate} />
+                {columns.change && <DeltaCell value={p.dayChange} percent={dayPct} fxRate={fxRate} />}
+                {columns.gain && <DeltaCell value={p.totalReturn} percent={retPct} fxRate={fxRate} />}
                 {columns.weight && (
                   <td className="num">{weight == null ? DASH : `${weight.toFixed(2)}%`}</td>
                 )}
                 <td className="num">{qty(p.shares)}</td>
-                {columns.avgCost && <td className="num">{money(p.avgCost)}</td>}
+                {columns.avgCost && <DualUsdCell value={p.avgCost} fxRate={fxRate} />}
                 <td className="col-actions">
                   <RowMenu label={p.ticker} onDelete={() => onDelete(p)} />
                 </td>

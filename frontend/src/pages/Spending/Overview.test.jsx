@@ -133,12 +133,12 @@ describe("Money out / Money in cards", () => {
     const moneyInCard = screen.getByText("Money in").closest(".card");
 
     // Money out (spend only, unrelated to what the category also earns):
-    // Groceries ($100) > Transport ($50).
+    // Groceries (S$100) > Transport (S$50).
     expect(catRowsIn(moneyOutCard).map((row) => row.textContent)).toEqual([
       expect.stringContaining("Groceries"),
       expect.stringContaining("Transport"),
     ]);
-    // Money in (income only): Work ($3,000) > Groceries ($20) — Groceries
+    // Money in (income only): Work (S$3,000) > Groceries (S$20) — Groceries
     // appears here too, as its own honest total, not netted against its spend.
     expect(catRowsIn(moneyInCard).map((row) => row.textContent)).toEqual([
       expect.stringContaining("Work"),
@@ -148,19 +148,19 @@ describe("Money out / Money in cards", () => {
     const rowFor = (card, name) => catRowsIn(card).find((row) => within(row).queryByText(name));
 
     const groceriesOutRow = rowFor(moneyOutCard, "Groceries");
-    expect(within(groceriesOutRow).getByText("−$100.00")).toHaveClass("neg");
+    expect(within(groceriesOutRow).getByText("−S$100.00")).toHaveClass("neg");
     expect(within(groceriesOutRow).getByText("67%")).toBeInTheDocument(); // 100 / (100 + 50)
 
     const transportRow = rowFor(moneyOutCard, "Transport");
-    expect(within(transportRow).getByText("−$50.00")).toHaveClass("neg");
+    expect(within(transportRow).getByText("−S$50.00")).toHaveClass("neg");
     expect(within(transportRow).getByText("33%")).toBeInTheDocument(); // 50 / 150
 
     const workRow = rowFor(moneyInCard, "Work");
-    expect(within(workRow).getByText("+$3,000.00")).toHaveClass("pos");
+    expect(within(workRow).getByText("+S$3,000.00")).toHaveClass("pos");
     expect(within(workRow).getByText("99%")).toBeInTheDocument(); // 3000 / 3020
 
     const groceriesInRow = rowFor(moneyInCard, "Groceries");
-    expect(within(groceriesInRow).getByText("+$20.00")).toHaveClass("pos");
+    expect(within(groceriesInRow).getByText("+S$20.00")).toHaveClass("pos");
     expect(within(groceriesInRow).getByText("1%")).toBeInTheDocument(); // 20 / 3020
   });
 
@@ -178,7 +178,7 @@ describe("Money out / Money in cards", () => {
     const moneyInCard = screen.getByText("Money in").closest(".card");
     expect(screen.queryByText("Others")).not.toBeInTheDocument();
     expect(within(moneyInCard).getByText("Transport")).toBeInTheDocument();
-    expect(within(moneyInCard).getByText("+$50.00")).toBeInTheDocument(); // 80 - 30 unclaimed remainder
+    expect(within(moneyInCard).getByText("+S$50.00")).toBeInTheDocument(); // 80 - 30 unclaimed remainder
   });
 
   it("reduces a claimed debit's Money Out amount by what's actually been received", () => {
@@ -189,7 +189,7 @@ describe("Money out / Money in cards", () => {
 
     const moneyOutCard = screen.getByText("Money out").closest(".card");
     // -100 + 30 received so far = -70, not the full -100 or the -25 "fully settled" figure.
-    expect(within(moneyOutCard).getByText("−$70.00")).toBeInTheDocument();
+    expect(within(moneyOutCard).getByText("−S$70.00")).toBeInTheDocument();
   });
 
   it("shows a Show more/Show less toggle only once a card has more than 4 categories", () => {
@@ -247,7 +247,7 @@ describe("Overview period", () => {
   it("totals only the transactions inside the range", () => {
     renderTrip();
     // 12 + 18 + 60, not the 30 before or the 40 after.
-    expect(screen.getByText("$90")).toBeInTheDocument();
+    expect(screen.getByText("S$90")).toBeInTheDocument();
   });
 
   it("labels the header with the period, not a month name", () => {

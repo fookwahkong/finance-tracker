@@ -26,15 +26,15 @@ describe("Claims", () => {
     render(<Claims claims={claims} transactions={transactions} onChanged={vi.fn()} />);
 
     expect(screen.getByRole("heading", { name: "Dinner" })).toBeInTheDocument();
-    expect(screen.getByText("Your share").nextSibling).toHaveTextContent("$33.34");
+    expect(screen.getByText("Your share").nextSibling).toHaveTextContent("S$33.34");
 
     const alex = screen.getByRole("article", { name: /alex repayment/i });
-    expect(within(alex).getByText("$33.33")).toBeInTheDocument();
-    expect(within(alex).getByText("Received").nextSibling).toHaveTextContent("$20.00");
-    expect(within(alex).getByText("$13.33")).toBeInTheDocument();
+    expect(within(alex).getByText("S$33.33")).toBeInTheDocument();
+    expect(within(alex).getByText("Received").nextSibling).toHaveTextContent("S$20.00");
+    expect(within(alex).getByText("S$13.33")).toBeInTheDocument();
 
     const sam = screen.getByRole("article", { name: /sam repayment/i });
-    expect(within(sam).getByText(/overpaid/i).nextSibling).toHaveTextContent("$6.67");
+    expect(within(sam).getByText(/overpaid/i).nextSibling).toHaveTextContent("S$6.67");
     expect(within(sam).getByRole("progressbar")).toHaveAttribute("aria-valuenow", "100");
   });
 

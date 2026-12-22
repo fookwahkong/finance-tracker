@@ -18,11 +18,11 @@ describe("ClaimSplitDialog", () => {
 
     const rows = screen.getAllByTestId("split-participant");
     expect(within(rows[0]).getByText("33.33%")).toBeInTheDocument();
-    expect(within(rows[0]).getByText("$33.34")).toBeInTheDocument();
+    expect(within(rows[0]).getByText("S$33.34")).toBeInTheDocument();
     expect(within(rows[1]).getByText("Alex")).toBeInTheDocument();
-    expect(within(rows[1]).getByText("$33.33")).toBeInTheDocument();
+    expect(within(rows[1]).getByText("S$33.33")).toBeInTheDocument();
     expect(within(rows[2]).getByText("Sam")).toBeInTheDocument();
-    expect(screen.getByText("$66.66")).toBeInTheDocument();
+    expect(screen.getByText("S$66.66")).toBeInTheDocument();
   });
 
   it("lets the user override their share and reset to equal", () => {
@@ -38,7 +38,7 @@ describe("ClaimSplitDialog", () => {
 
     fireEvent.click(screen.getByRole("button", { name: /remove sam/i }));
     expect(screen.getByText("60.00%")).toBeInTheDocument();
-    expect(screen.getAllByText("$60.00")).toHaveLength(2);
+    expect(screen.getAllByText("S$60.00")).toHaveLength(2);
 
     fireEvent.click(screen.getByRole("button", { name: /reset to equal split/i }));
     expect(screen.getAllByText("50.00%")).toHaveLength(2);

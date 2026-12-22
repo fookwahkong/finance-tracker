@@ -75,7 +75,7 @@ describe("Travel", () => {
 
     const card = await screen.findByRole("button", { name: /Japan/ });
     expect(within(card).getByText(/18–20 Aug 2026 · 3 days/)).toBeInTheDocument();
-    expect(within(card).getByText("$1,830.00")).toBeInTheDocument(); // 12 + 18 + 1800
+    expect(within(card).getByText("S$1,830.00")).toBeInTheDocument(); // 12 + 18 + 1800
     expect(within(card).getByText(/3 transactions/)).toBeInTheDocument();
   });
 
@@ -192,7 +192,7 @@ describe("Travel", () => {
 
     expect(await screen.findByText("ANA flights")).toBeInTheDocument();
     const card = screen.getByRole("button", { name: /Japan/ });
-    expect(within(card).getByText("$2,710.00")).toBeInTheDocument(); // 1830 + 880
+    expect(within(card).getByText("S$2,710.00")).toBeInTheDocument(); // 1830 + 880
   });
 
   it("reads transactions from the same cache key as the Spending tab", async () => {

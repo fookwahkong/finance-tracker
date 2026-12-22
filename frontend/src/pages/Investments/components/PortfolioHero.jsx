@@ -1,6 +1,6 @@
 import { useMemo, useState } from "react";
 import { AreaChart, Area, XAxis, YAxis, Tooltip, ResponsiveContainer } from "recharts";
-import { money, signed } from "../../../lib/format";
+import { money, usd, signed } from "../../../lib/format";
 import { PORTFOLIO_RANGES, rangeAvailable, sliceRange } from "../lib/chart";
 import { usePortfolioHistory } from "../hooks/usePortfolioHistory";
 
@@ -8,9 +8,12 @@ import { usePortfolioHistory } from "../hooks/usePortfolioHistory";
 // slices the series client-side instead of refetching every ticker.
 const WINDOW_DAYS = 730;
 
-export default function PortfolioHero({ totals }) {
+export default function PortfolioHero({ totals, fxRate = null }) {
   const { series, loading } = usePortfolioHistory(WINDOW_DAYS);
   const [range, setRange] = useState(null);
+
+  const fmtPrimary = (v) => (fxRate ? money(v * fxRate) : usd(v));
+  const fmtPrimarySigned = (v) => (fxRate ? signed(v * fxRate) : signed(v, "US$"));
 
   // usePortfolioHistory yields {date, value}; sliceRange expects bars.
   const bars = useMemo(
@@ -30,33 +33,40 @@ export default function PortfolioHero({ totals }) {
       active
         ? sliceRange(bars, active).map((b) => ({
             date: new Date(b.t).toLocaleDateString("en-US", { month: "short", day: "numeric" }),
-            value: b.c,
+            value: fxRate ? b.c * fxRate : b.c,
           }))
         : [],
-    [bars, active]
+    [bars, active, fxRate]
   );
 
   const up = totals.dayChange >= 0;
   const tone = up ? "var(--green)" : "var(--red)";
+  const axisFmt = (v) => (fxRate ? money(v) : usd(v)).replace(/\.\d+$/, "");
+  const tipFmt = (v) => (fxRate ? money(v) : usd(v));
 
   return (
     <section className="card hero">
       <div className="hero-title">Investment Portfolio</div>
       <div className="hero-line">
-        <span className="hero-value">{totals.complete ? money(totals.value) : "—"}</span>
+        <span className="hero-value">{totals.complete ? fmtPrimary(totals.value) : "—"}</span>
         {totals.complete && (
           <span className="hero-change" style={{ color: tone }}>
             {up ? "↑" : "↓"} {up ? "+" : "−"}{Math.abs(totals.dayChangePct).toFixed(2)}%
-            {" "}({signed(totals.dayChange)}) Today
+            {" "}({fmtPrimarySigned(totals.dayChange)}) Today
           </span>
         )}
       </div>
+      {totals.complete && fxRate && (
+        <div className="fx-sub" style={{ marginTop: 2, marginBottom: 4 }}>
+          {usd(totals.value)} · 1 USD = {fxRate} SGD
+        </div>
+      )}
       <div className="hero-meta">
-        Cost basis {money(totals.costBasis)}
+        Cost basis {fmtPrimary(totals.costBasis)}
         {totals.complete && (
-          <> · Total return {signed(totals.totalReturn)} ({totals.totalReturnPct >= 0 ? "+" : "−"}{Math.abs(totals.totalReturnPct).toFixed(2)}%)</>
+          <> · Total return {fmtPrimarySigned(totals.totalReturn)} ({totals.totalReturnPct >= 0 ? "+" : "−"}{Math.abs(totals.totalReturnPct).toFixed(2)}%)</>
         )}
-        {" "}· USD
+        {fxRate ? " · SGD" : " · USD"}
       </div>
 
       <div className="hero-chart">
@@ -95,8 +105,8 @@ export default function PortfolioHero({ totals }) {
               </defs>
               <XAxis dataKey="date" tick={{ fontSize: 12, fill: "var(--muted)" }} minTickGap={40} />
               <YAxis domain={["auto", "auto"]} tick={{ fontSize: 12, fill: "var(--muted)" }}
-                tickFormatter={(v) => money(v).replace(/\.\d+$/, "")} width={72} />
-              <Tooltip formatter={(v) => money(v)} />
+                tickFormatter={axisFmt} width={78} />
+              <Tooltip formatter={tipFmt} />
               <Area type="monotone" dataKey="value" stroke="#0b726e"
                 fill="url(#portHeroFill)" strokeWidth={2.25} />
             </AreaChart>

@@ -1,13 +1,23 @@
+from decimal import Decimal
+
+from core.money import round_money, to_decimal
+
+
 def monthly_summary(transactions: list[dict]) -> dict:
-    total_income = sum(t["amount"] for t in transactions if t["amount"] > 0)
-    total_expenses = sum(t["amount"] for t in transactions if t["amount"] < 0)
-    breakdown: dict[str, float] = {}
+    total_income = Decimal("0")
+    total_expenses = Decimal("0")
+    breakdown_dec: dict[str, Decimal] = {}
     for t in transactions:
+        amt = to_decimal(t["amount"])
+        if amt > 0:
+            total_income += amt
+        elif amt < 0:
+            total_expenses += amt
         cat = t.get("category") or "Uncategorized"
-        breakdown[cat] = breakdown.get(cat, 0) + t["amount"]
+        breakdown_dec[cat] = breakdown_dec.get(cat, Decimal("0")) + amt
     return {
-        "total_income": total_income,
-        "total_expenses": total_expenses,
-        "net": total_income + total_expenses,
-        "breakdown": breakdown,
+        "total_income": round_money(total_income),
+        "total_expenses": round_money(total_expenses),
+        "net": round_money(total_income + total_expenses),
+        "breakdown": {cat: round_money(val) for cat, val in breakdown_dec.items()},
     }

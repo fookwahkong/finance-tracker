@@ -23,10 +23,10 @@ describe("MonthVsMonth", () => {
 
     const augRow = tableRowFor("Aug");
     // Debit: -100 + 75 received = -25. Credit: 75 - 75 claimed = 0 (not real income).
-    // So Money out = $25, Money in = $3,000 (just salary, the $75 PayNow nets to nothing).
-    expect(within(augRow).getByText("$3,000.00")).toBeInTheDocument();
-    expect(within(augRow).getByText("$25.00")).toBeInTheDocument();
-    expect(within(augRow).getByText("+$2,975.00")).toBeInTheDocument();
+    // So Money out = S$25, Money in = S$3,000 (just salary, the S$75 PayNow nets to nothing).
+    expect(within(augRow).getByText("S$3,000.00")).toBeInTheDocument();
+    expect(within(augRow).getByText("S$25.00")).toBeInTheDocument();
+    expect(within(augRow).getByText("+S$2,975.00")).toBeInTheDocument();
   });
 
   it("matches raw transaction totals when there are no claims", () => {
@@ -37,8 +37,8 @@ describe("MonthVsMonth", () => {
     render(<MonthVsMonth transactions={transactions} />);
 
     const marRow = tableRowFor("Mar");
-    expect(within(marRow).getByText("$2,000.00")).toBeInTheDocument();
-    expect(within(marRow).getByText("$50.00")).toBeInTheDocument();
-    expect(within(marRow).getByText("+$1,950.00")).toBeInTheDocument();
+    expect(within(marRow).getByText("S$2,000.00")).toBeInTheDocument();
+    expect(within(marRow).getByText("S$50.00")).toBeInTheDocument();
+    expect(within(marRow).getByText("+S$1,950.00")).toBeInTheDocument();
   });
 });

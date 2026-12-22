@@ -10,6 +10,7 @@ import Tabs from "./components/Tabs";
 import OverviewTab from "./components/OverviewTab";
 import EarningsTab from "./components/EarningsTab";
 import FinancialsTab from "./components/FinancialsTab";
+import { useUsdToSgd } from "../../hooks/useUsdToSgd";
 
 const LOADING = { status: "loading", data: null, error: null };
 
@@ -32,6 +33,7 @@ const SECTIONS = {
 };
 
 export default function StockPage({ symbol }) {
+  const { rate: fxRate } = useUsdToSgd();
   const [sections, setSections] = useState(
     Object.fromEntries(Object.keys(SECTIONS).map((k) => [k, LOADING]))
   );
@@ -54,8 +56,9 @@ export default function StockPage({ symbol }) {
           aggregates={sections.aggregates}
           range={range}
           onRange={setRange}
+          fxRate={fxRate}
         />
-        <PriceChart aggregates={sections.aggregates} range={range} />
+        <PriceChart aggregates={sections.aggregates} range={range} fxRate={fxRate} />
       </section>
       <Tabs active={tab} onChange={setTab} />
       {tab === "overview" && (

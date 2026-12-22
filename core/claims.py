@@ -78,23 +78,33 @@ def participant_split(
 
 
 def expected_amount(total: float, my_share: float) -> float:
-    return total - my_share
+    from core.money import sub_money
+
+    return sub_money(total, my_share)
 
 
 def received_total(links: list[dict]) -> float:
-    return sum(link["allocated_amount"] for link in links)
+    from core.money import sum_money
+
+    return sum_money(link["allocated_amount"] for link in links)
 
 
 def remaining(expected: float, links: list[dict]) -> float:
-    return expected - received_total(links)
+    from core.money import sub_money
+
+    return sub_money(expected, received_total(links))
 
 
 def variance(received: float, expected: float) -> float:
-    return received - expected
+    from core.money import sub_money
+
+    return sub_money(received, expected)
 
 
 def settlement_amount(expected: float, received: float) -> float:
-    return min(received, expected)
+    from core.money import round_money, to_decimal
+
+    return round_money(min(to_decimal(received), to_decimal(expected)))
 
 
 def settlement_effects(claim: dict, links: list[dict]) -> dict:

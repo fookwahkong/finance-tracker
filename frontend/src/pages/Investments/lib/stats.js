@@ -1,4 +1,4 @@
-import { money } from "../../../lib/format";
+import { usd } from "../../../lib/format";
 
 const DASH = "—";
 
@@ -27,14 +27,14 @@ export function buildStatGrid({ bars, profile, dividends }) {
 
   const row = (label, value) => ({ label, value: value == null ? DASH : value });
   return [
-    row("Open", last ? money(last.o) : null),
-    row("High", last ? money(last.h) : null),
-    row("Low", last ? money(last.l) : null),
+    row("Open", last ? usd(last.o) : null),
+    row("High", last ? usd(last.h) : null),
+    row("Low", last ? usd(last.l) : null),
     row("Volume", last ? num(last.v) : null),
     row("Mkt. cap", profile && profile.marketCapitalization != null
-      ? "$" + num(profile.marketCapitalization) + "M" : null),
+      ? "US$" + num(profile.marketCapitalization) + "M" : null),
     row("Dividend (yield)", div ? yieldVal : null),
-    row("Quarterly dividend", div && div.cash_amount != null ? money(div.cash_amount) : null),
+    row("Quarterly dividend", div && div.cash_amount != null ? usd(div.cash_amount) : null),
     row("Ex dividend date", div && div.ex_dividend_date ? div.ex_dividend_date : null),
   ];
 }

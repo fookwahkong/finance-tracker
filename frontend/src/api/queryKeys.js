@@ -8,4 +8,5 @@ export const queryKeys = {
   claims: ["claims"],
   travelGroups: ["travelGroups"],
   investTransactions: ["investTransactions"],
+  fx: (base, target) => ["fx", base, target],
 };

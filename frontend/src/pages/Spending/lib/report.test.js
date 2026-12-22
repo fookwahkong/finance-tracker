@@ -42,7 +42,7 @@ describe("buildReportSummary", () => {
     expect(summary.topCategory).toBe("Food");
     expect(summary.savingsRate).toBe("84.7");
     expect(summary.summaryText).toBe(
-      "In August 2026, you earned $3,000.00 and spent $460.20. Largest spending category: Food. Savings rate: 84.7%."
+      "In August 2026, you earned S$3,000.00 and spent S$460.20. Largest spending category: Food. Savings rate: 84.7%."
     );
   });
 
@@ -53,7 +53,7 @@ describe("buildReportSummary", () => {
 
     expect(summary.savingsRate).toBeNull();
     expect(summary.summaryText).toBe(
-      "In August 2026, you earned $0.00 and spent $50.00. Largest spending category: Food."
+      "In August 2026, you earned S$0.00 and spent S$50.00. Largest spending category: Food."
     );
   });
 
@@ -64,7 +64,7 @@ describe("buildReportSummary", () => {
 
     expect(summary.rows).toEqual([]);
     expect(summary.topCategory).toBeNull();
-    expect(summary.summaryText).toBe("In August 2026, you earned $0.00 and spent $0.00.");
+    expect(summary.summaryText).toBe("In August 2026, you earned S$0.00 and spent S$0.00.");
   });
 });
 
@@ -93,8 +93,8 @@ describe("generateReportPdf", () => {
     const [tableDoc, options] = autoTableMock.mock.calls[0];
     expect(tableDoc).toBe(mockDoc);
     expect(options.body).toEqual([
-      ["Salary", "$3,000.00", "$0.00"],
-      ["Food", "$0.00", "$460.20"],
+      ["Salary", "S$3,000.00", "S$0.00"],
+      ["Food", "S$0.00", "S$460.20"],
     ]);
   });
 });

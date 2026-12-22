@@ -15,8 +15,8 @@ describe("Login", () => {
     await waitFor(() => expect(signInDemo).toHaveBeenCalled());
   });
 
-  it("shows the demo credentials as a hint", () => {
+  it("does not expose portfolio visitor copy or raw credentials on the login page", () => {
     render(<Login />);
-    expect(screen.getByText(/portfolio visitors/i)).toBeInTheDocument();
+    expect(screen.queryByText(/portfolio visitors/i)).not.toBeInTheDocument();
   });
 });

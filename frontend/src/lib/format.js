@@ -1,32 +1,78 @@
+export const BASE_CURRENCY = "SGD";
+export const BASE_SYMBOL = "S$";
+
 export const CAT_COLORS = [
-  "#138a86", "#4cb5b1", "#9bd3d0", "#c6e3e1",
-  "#e0a23d", "#7f8fd6", "#d67f9b", "#e2efee",
+  "#0b726e", "#2d9b97", "#7bc4c1", "#b8e0de",
+  "#d48a1f", "#5b6ec4", "#c25b7c", "#95a5a6",
 ];
 
 export function colorFor(index) {
   return CAT_COLORS[index % CAT_COLORS.length];
 }
 
-// "$1,254.95" — no sign
-export function money(n, symbol = "$") {
-  return symbol + Math.abs(n).toLocaleString("en-US", {
+export function currencySymbol(currency) {
+  switch ((currency || BASE_CURRENCY).toUpperCase()) {
+    case "SGD":
+      return "S$";
+    case "USD":
+      return "US$";
+    case "CNY":
+    case "RMB":
+      return "CN¥";
+    case "JPY":
+      return "¥";
+    case "EUR":
+      return "€";
+    case "GBP":
+      return "£";
+    default:
+      return `${String(currency).toUpperCase()} `;
+  }
+}
+
+export function roundCents(n) {
+  return Math.round((Number(n) + Number.EPSILON) * 100) / 100;
+}
+
+// "S$1,254.95" — unsigned canonical SGD by default
+export function money(n, symbol = BASE_SYMBOL) {
+  return symbol + Math.abs(Number(n) || 0).toLocaleString("en-US", {
     minimumFractionDigits: 2,
     maximumFractionDigits: 2,
   });
 }
 
-// "S$1,254.95" — SGD amounts, so they read apart from the USD ones money() renders
+// "S$1,254.95" — explicit SGD alias
 export function sgd(n) {
-  return "S" + money(n);
+  return money(n, BASE_SYMBOL);
 }
 
-// "+$3,000.00" / "−$150.00"
-export function signed(n, symbol = "$") {
-  return (n >= 0 ? "+" : "−") + money(n, symbol);
+// "US$1,254.95" — explicit USD formatting
+export function usd(n) {
+  return money(n, "US$");
 }
 
-export function currentMonth() {
-  return new Date().toISOString().slice(0, 7);
+// "CN¥88.00" / "US$242.18" — explicit foreign currency formatting
+export function foreignMoney(n, currency) {
+  return money(n, currencySymbol(currency));
+}
+
+// "+S$3,000.00" / "−S$150.00"
+export function signed(n, symbol = BASE_SYMBOL) {
+  return (Number(n) >= 0 ? "+" : "−") + money(n, symbol);
+}
+
+// "−CN¥30.00" / "+US$12.50"
+export function signedForeign(n, currency) {
+  return signed(n, currencySymbol(currency));
+}
+
+// Uses local year/month rather than UTC so UTC+8 users don't land on last month
+// between midnight and 8:00 AM on the 1st of the month.
+export function currentMonth(now = new Date()) {
+  const year = now.getFullYear();
+  const month = String(now.getMonth() + 1).padStart(2, "0");
+  return `${year}-${month}`;
 }
 
 export function monthLabel(ym) {

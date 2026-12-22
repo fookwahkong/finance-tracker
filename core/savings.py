@@ -1,4 +1,7 @@
 from datetime import date
+from decimal import Decimal
+
+from core.money import round_money, to_decimal
 
 
 def due_automatic_months(goal_created_at: date, today: date, payday: int) -> list[str]:
@@ -15,25 +18,32 @@ def due_automatic_months(goal_created_at: date, today: date, payday: int) -> lis
 
 
 def allocation_total_is_valid(existing_percentages: list[float], new_percentage: float) -> bool:
-    return sum(existing_percentages) + new_percentage <= 100
+    total = sum((to_decimal(p) for p in existing_percentages), Decimal("0")) + to_decimal(
+        new_percentage
+    )
+    return total <= Decimal("100")
 
 
 def goal_progress(goals: list[dict], contributions: list[dict]) -> list[dict]:
-    contributed_by_goal: dict[str, float] = {}
+    contributed_by_goal: dict[str, Decimal] = {}
     for c in contributions:
-        contributed_by_goal[c["goal_id"]] = contributed_by_goal.get(c["goal_id"], 0) + c["amount"]
+        gid = c["goal_id"]
+        contributed_by_goal[gid] = contributed_by_goal.get(gid, Decimal("0")) + to_decimal(
+            c["amount"]
+        )
 
     result = []
     for goal in goals:
-        target = goal["target_amount"]
-        contributed = contributed_by_goal.get(goal["id"], 0)
+        target = to_decimal(goal["target_amount"])
+        contributed = contributed_by_goal.get(goal["id"], Decimal("0"))
+        progress_pct = float(contributed / target * Decimal("100")) if target else 0.0
         result.append(
             {
                 "goal_id": goal["id"],
                 "name": goal["name"],
-                "target_amount": target,
-                "contributed": contributed,
-                "progress_pct": (contributed / target * 100) if target else 0.0,
+                "target_amount": goal["target_amount"],
+                "contributed": round_money(contributed),
+                "progress_pct": progress_pct,
             }
         )
     return result

@@ -1,7 +1,7 @@
 import { useMemo, useState } from "react";
 import { applyClaimAdjustments } from "../../lib/claims";
 import { emojiFor } from "../../lib/categories";
-import { colorFor, money, signed, sgd } from "../../lib/format";
+import { colorFor, money, signed, signedForeign } from "../../lib/format";
 import {
   averageDailySpend, categoryRowsForDay, dailyTotals, daysOfTrip, incomeForDay,
   includedOutOfRange, runningTotalThrough, transactionsForGroup,
@@ -190,11 +190,9 @@ export default function DaySummary({ group, transactions, claims, claimLinks }) 
                               {t.source && <div className="row-sub">{t.source}</div>}
                             </div>
                             <div className="amount-cell">
-                              <div className="row-name">
-                                {t.currency === "CNY" ? signed(t.foreign_amount, "¥") : signed(t.amount)}
-                              </div>
-                              {t.currency === "CNY" && (
-                                <div className="tnum" style={{ fontSize: 11.5, color: "var(--muted)" }}>{sgd(t.amount)}</div>
+                              <div className="row-name">{signed(t.amount)}</div>
+                              {t.currency && t.currency !== "SGD" && t.foreign_amount != null && (
+                                <div className="fx-sub">{signedForeign(t.foreign_amount, t.currency)}</div>
                               )}
                             </div>
                           </div>
