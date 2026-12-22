@@ -47,7 +47,7 @@ describe("Import", () => {
     const file = new File(["pdf"], "dbs.pdf", { type: "application/pdf" });
     fireEvent.change(fileInput, { target: { files: [file] } });
 
-    expect(await screen.findByText(/possible duplicate/i)).toBeInTheDocument();
+    expect(await screen.findByText("Possible duplicate")).toBeInTheDocument();
     expect(screen.getByLabelText(/include kopitiam\s+lunch/i)).not.toBeChecked();
     expect(screen.getByLabelText(/include mrt top-up/i)).toBeChecked();
   });
