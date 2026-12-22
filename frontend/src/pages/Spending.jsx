@@ -28,7 +28,7 @@ export default function Spending() {
   const period = useMemo(() => monthPeriod(`${year}-${monthNum}`), [year, monthNum]);
   const queryClient = useQueryClient();
 
-  const { data: transactions = [] } = useQuery({
+  const { data: transactions = [], isLoading: txLoading } = useQuery({
     queryKey: queryKeys.transactions(),
     queryFn: () => getTransactions(),
   });
@@ -53,11 +53,13 @@ export default function Spending() {
 
   return (
     <>
-      <div className="tabbar">
+      <div className="tabbar" role="tablist" aria-label="Spending sections">
         {TABS.map((t) => (
           <button
             key={t.id}
             type="button"
+            role="tab"
+            aria-selected={tab === t.id}
             className={`tab${tab === t.id ? " is-active" : ""}`}
             onClick={() => setTab(t.id)}
           >
@@ -72,6 +74,7 @@ export default function Spending() {
           categories={categories}
           claims={claims}
           claimLinks={claimLinks}
+          loading={txLoading}
           onChanged={reload}
           reloadClaims={reloadClaims}
           period={period}

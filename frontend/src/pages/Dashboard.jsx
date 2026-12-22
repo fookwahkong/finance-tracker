@@ -20,22 +20,22 @@ const shortMonth = (ym) => monthLabel(ym).split(" ")[0];
 // Static sample data for widgets that have no backend yet.
 export default function Dashboard() {
   const [month, setMonth] = useState(currentMonth());
-  const { data: budgets = [] } = useQuery({ queryKey: queryKeys.budgets, queryFn: getBudgets });
-  const { data: savings = { goals: [], contributions: [] } } = useQuery({ queryKey: queryKeys.savings, queryFn: getSavings });
+  const { data: budgets = [], isLoading: budgetsLoading } = useQuery({ queryKey: queryKeys.budgets, queryFn: getBudgets });
+  const { data: savings = { goals: [], contributions: [] }, isLoading: savingsLoading } = useQuery({ queryKey: queryKeys.savings, queryFn: getSavings });
   const { data: allTx = [] } = useQuery({
     queryKey: queryKeys.transactions(),
     queryFn: () => getTransactions(),
   });
-  const { data: report = null } = useQuery({
+  const { data: report = null, isLoading: reportLoading } = useQuery({
     queryKey: queryKeys.monthlyReport(month),
     queryFn: () => getMonthlyReport(month),
   });
-  const { data: monthTx = [] } = useQuery({
+  const { data: monthTx = [], isLoading: monthTxLoading } = useQuery({
     queryKey: queryKeys.transactions(month),
     queryFn: () => getTransactions(month),
   });
   const recent = useMemo(() => monthTx.slice(0, 5), [monthTx]);
-  const { valueUsd: portfolioValue, totals: portfolioTotalsData } = usePortfolioValue();
+  const { valueUsd: portfolioValue, totals: portfolioTotalsData, loading: portfolioLoading } = usePortfolioValue();
   const { series: portfolioHistory } = usePortfolioHistory(120);
 
   const sixMonth = useMemo(() => monthlyTotals(allTx, lastSixMonths()), [allTx]);
@@ -85,27 +85,36 @@ export default function Dashboard() {
             <input
               className="input"
               type="month"
+              aria-label="Spending month"
               style={{ width: "auto", marginLeft: "auto" }}
               value={month}
               onChange={(e) => setMonth(e.target.value)}
             />
           </div>
-          {totalSpent === 0 ? (
-            <div className="empty">No spending recorded this month.</div>
+          {reportLoading ? (
+            <div className="skeleton-stack" aria-busy="true">
+              <div className="skeleton" style={{ height: 138, borderRadius: 12 }} />
+            </div>
+          ) : totalSpent === 0 ? (
+            <div className="empty">
+              <div className="empty-title">No spending recorded</div>
+              <div className="empty-desc">No spending recorded this month.</div>
+              <Link to="/spending" className="btn btn-outline btn-sm">Add transaction</Link>
+            </div>
           ) : (
             <div className="donut-wrap">
-              <div className="donut" style={{ width: 138, height: 138 }}>
-                <div className="donut-ring" style={{ width: 138, height: 138, background: donutGradient(segments) }} />
-                <div className="donut-hole" style={{ inset: 24 }}>
-                  <div style={{ fontSize: 20, fontWeight: 800 }}>{money(totalSpent).replace(/\.\d+$/, "")}</div>
-                  <div style={{ fontSize: 11, color: "var(--muted-2)" }}>spent</div>
+              <div className="donut" style={{ width: 146, height: 146 }}>
+                <div className="donut-ring" style={{ width: 146, height: 146, background: donutGradient(segments) }} />
+                <div className="donut-hole" style={{ inset: 22 }}>
+                  <div className="tnum" style={{ fontSize: 18, fontWeight: 700, letterSpacing: "-0.02em" }}>{money(totalSpent).replace(/\.\d+$/, "")}</div>
+                  <div style={{ fontSize: 11.5, color: "var(--muted)" }}>spent</div>
                 </div>
               </div>
               <div className="legend">
                 {spendByCat.slice(0, 5).map((s, i) => (
                   <div className="legend-row" key={s.name}>
                     <span className="legend-dot" style={{ background: colorFor(i) }} />
-                    {s.name} <b>{Math.round((s.value / totalSpent) * 100)}%</b>
+                    <span>{s.name}</span> <b>{Math.round((s.value / totalSpent) * 100)}%</b>
                   </div>
                 ))}
               </div>
@@ -124,12 +133,12 @@ export default function Dashboard() {
           <ResponsiveContainer width="100%" height={200}>
             <LineChart data={cashFlowData} margin={{ top: 8, right: 8, left: 8, bottom: 0 }}>
               <CartesianGrid strokeDasharray="3 3" stroke="var(--line)" vertical={false} />
-              <XAxis dataKey="label" tick={{ fontSize: 12 }} />
-              <YAxis tick={{ fontSize: 12 }} tickFormatter={(v) => money(v).replace(/\.\d+$/, "")} width={64} />
+              <XAxis dataKey="label" tick={{ fontSize: 12, fill: "var(--muted)" }} />
+              <YAxis tick={{ fontSize: 12, fill: "var(--muted)" }} tickFormatter={(v) => money(v).replace(/\.\d+$/, "")} width={68} />
               <Tooltip formatter={(v) => money(v)} />
               <Legend wrapperStyle={{ fontSize: 12 }} />
-              <Line type="monotone" dataKey="income" name="Income" stroke="var(--teal-3)" strokeWidth={3} dot={{ r: 3 }} activeDot={{ r: 5 }} />
-              <Line type="monotone" dataKey="spending" name="Spending" stroke="var(--teal)" strokeWidth={3.5} dot={{ r: 3 }} activeDot={{ r: 5 }} />
+              <Line type="monotone" dataKey="income" name="Income" stroke="var(--teal-3)" strokeWidth={2.5} dot={{ r: 3 }} activeDot={{ r: 5 }} />
+              <Line type="monotone" dataKey="spending" name="Spending" stroke="var(--teal)" strokeWidth={3} dot={{ r: 3 }} activeDot={{ r: 5 }} />
             </LineChart>
           </ResponsiveContainer>
         </section>
@@ -139,13 +148,23 @@ export default function Dashboard() {
             <div className="card-title">Budget Status</div>
             <span className="pill" style={{ marginLeft: "auto" }}>{monthLabel(month)}</span>
           </div>
-          {budgetRows.length === 0 ? (
-            <div className="empty">No budgets set. Add them on the Budget page.</div>
+          {budgetsLoading ? (
+            <div className="skeleton-stack" aria-busy="true">
+              <div className="skeleton skeleton-title" />
+              <div className="skeleton skeleton-line" />
+              <div className="skeleton skeleton-line" style={{ width: "80%" }} />
+            </div>
+          ) : budgetRows.length === 0 ? (
+            <div className="empty">
+              <div className="empty-title">No budgets set</div>
+              <div className="empty-desc">Set category budgets to monitor your monthly spending pace.</div>
+              <Link to="/budget" className="btn btn-outline btn-sm">Set budgets</Link>
+            </div>
           ) : (
             <>
-              <div style={{ display: "flex", alignItems: "baseline", gap: 10, margin: "8px 0 12px" }}>
-                <div style={{ fontSize: 34, fontWeight: 800 }}>{budgetPct}%</div>
-                <div style={{ fontSize: 12, color: "var(--muted)" }}>of {money(totalBudget)} budget used</div>
+              <div style={{ display: "flex", alignItems: "baseline", flexWrap: "wrap", gap: "4px 10px", margin: "4px 0 12px" }}>
+                <div className="tnum" style={{ fontSize: 32, fontWeight: 700, letterSpacing: "-0.03em" }}>{budgetPct}%</div>
+                <div className="tnum" style={{ fontSize: 13, color: "var(--muted)" }}>of {money(totalBudget)} budget used</div>
               </div>
               <div className="progress" style={{ marginBottom: 18 }}>
                 <span style={{ width: `${Math.min(100, budgetPct)}%`, background: budgetPct > 100 ? "var(--red)" : "var(--teal)" }} />
@@ -155,9 +174,9 @@ export default function Dashboard() {
                 const over = b.amount > 0 && b.spent > b.amount;
                 return (
                   <div key={b.category} style={{ marginBottom: 12 }}>
-                    <div style={{ display: "flex", fontSize: 13, marginBottom: 6 }}>
+                    <div style={{ display: "flex", fontSize: 13.5, marginBottom: 6 }}>
                       <span>{emojiFor(b.category)} {b.category}</span>
-                      <b style={{ marginLeft: "auto" }}>{pct}%</b>
+                      <b className="tnum" style={{ marginLeft: "auto", color: over ? "var(--red)" : "inherit" }}>{pct}%</b>
                     </div>
                     <div className="progress sm"><span style={{ width: `${pct}%`, background: over ? "var(--red)" : "var(--teal-2)" }} /></div>
                   </div>
@@ -168,22 +187,31 @@ export default function Dashboard() {
         </section>
       </div>
 
-      {/* Investment (real) + Upcoming bills (demo) */}
+      {/* Investment (real) + Upcoming bills (real) */}
       <div className="grid-2">
         <section className="card">
           <div className="card-head">
             <div className="card-title">Investment Performance</div>
           </div>
-          {portfolioValue == null ? (
-            <div className="empty">No holdings yet - add trades on the Investment page.</div>
+          {portfolioLoading ? (
+            <div className="skeleton-stack" aria-busy="true">
+              <div className="skeleton skeleton-title" />
+              <div className="skeleton" style={{ height: 140 }} />
+            </div>
+          ) : portfolioValue == null ? (
+            <div className="empty">
+              <div className="empty-title">No holdings yet</div>
+              <div className="empty-desc">Add trades on the Investment page to track your portfolio history.</div>
+              <Link to="/investment" className="btn btn-outline btn-sm">Go to Investments</Link>
+            </div>
           ) : (
             <>
-              <Link to="/investment" style={{ display: "flex", alignItems: "baseline", gap: 10, margin: "6px 0 14px", textDecoration: "none", color: "inherit" }}>
-                <div style={{ fontSize: 30, fontWeight: 800 }}>{money(portfolioValue)}</div>
+              <Link to="/investment" style={{ display: "flex", alignItems: "baseline", flexWrap: "wrap", gap: "4px 10px", margin: "4px 0 14px", textDecoration: "none", color: "inherit" }}>
+                <div className="tnum" style={{ fontSize: 30, fontWeight: 700, letterSpacing: "-0.03em" }}>{money(portfolioValue)}</div>
                 {portfolioTotalsData?.complete && (
-                  <div style={{ fontSize: 12, fontWeight: 700, color: portfolioTotalsData.dayChange >= 0 ? "var(--green)" : "var(--red)" }}>
-                    {portfolioTotalsData.dayChange >= 0 ? "+" : "-"} {Math.abs(portfolioTotalsData.dayChangePct).toFixed(2)}%
-                    <span style={{ color: "var(--muted-2)", fontWeight: 500 }}> today</span>
+                  <div className="tnum" style={{ fontSize: 13, fontWeight: 600, color: portfolioTotalsData.dayChange >= 0 ? "var(--green)" : "var(--red)" }}>
+                    {portfolioTotalsData.dayChange >= 0 ? "↑ +" : "↓ −"}{Math.abs(portfolioTotalsData.dayChangePct).toFixed(2)}%
+                    <span style={{ color: "var(--muted)", fontWeight: 500 }}> today</span>
                   </div>
                 )}
               </Link>
@@ -192,19 +220,19 @@ export default function Dashboard() {
                   <AreaChart data={portfolioChartData} margin={{ top: 8, right: 8, left: 8, bottom: 0 }}>
                     <defs>
                       <linearGradient id="invFill" x1="0" y1="0" x2="0" y2="1">
-                        <stop offset="0" stopColor="#138a86" stopOpacity="0.18" />
-                        <stop offset="1" stopColor="#138a86" stopOpacity="0" />
+                        <stop offset="0" stopColor="#0b726e" stopOpacity="0.16" />
+                        <stop offset="1" stopColor="#0b726e" stopOpacity="0" />
                       </linearGradient>
                     </defs>
-                    <XAxis dataKey="date" tick={{ fontSize: 12 }} minTickGap={40} />
-                    <YAxis domain={["auto", "auto"]} tick={{ fontSize: 12 }}
-                      tickFormatter={(v) => money(v).replace(/\.\d+$/, "")} width={64} />
+                    <XAxis dataKey="date" tick={{ fontSize: 12, fill: "var(--muted)" }} minTickGap={40} />
+                    <YAxis domain={["auto", "auto"]} tick={{ fontSize: 12, fill: "var(--muted)" }}
+                      tickFormatter={(v) => money(v).replace(/\.\d+$/, "")} width={68} />
                     <Tooltip formatter={(v) => money(v)} />
-                    <Area type="monotone" dataKey="value" stroke="var(--teal)" fill="url(#invFill)" strokeWidth={2.5} />
+                    <Area type="monotone" dataKey="value" stroke="var(--teal)" fill="url(#invFill)" strokeWidth={2.25} />
                   </AreaChart>
                 </ResponsiveContainer>
               ) : (
-                <div className="empty">Building portfolio history...</div>
+                <div className="empty">Building portfolio history…</div>
               )}
             </>
           )}
@@ -213,46 +241,71 @@ export default function Dashboard() {
         <UpcomingBills />
       </div>
 
-      {/* Savings goals (demo) + Recent transactions (real) */}
+      {/* Savings goals + Recent transactions */}
       <div className="grid-2b">
         <section className="card">
           <div className="card-head">
             <div className="card-title">Savings Goals</div>
           </div>
-          <div style={{ display: "flex", flexDirection: "column", gap: 18 }}>
-            {savings.goals.length === 0 ? <div className="empty">No savings goals yet. Add one from Budget.</div> : savings.goals.map((g) => { const saved = savings.contributions.filter((c) => c.goal_id === g.id).reduce((sum, c) => sum + Number(c.amount), 0); const pct = Math.min(100, Math.round(saved / Number(g.target_amount) * 100)); return (
-              <div key={g.id}>
-                <div style={{ display: "flex", alignItems: "center", gap: 9, marginBottom: 8 }}>
-                  <span style={{ fontWeight: 700, fontSize: 14 }}>{g.name}</span>
-                  <span style={{ marginLeft: "auto", fontSize: 12.5, color: "var(--muted)" }}>{money(saved)} / {money(g.target_amount)}</span>
+          {savingsLoading ? (
+            <div className="skeleton-stack" aria-busy="true">
+              <div className="skeleton skeleton-line" />
+              <div className="skeleton skeleton-line" style={{ width: "85%" }} />
+            </div>
+          ) : (
+            <div style={{ display: "flex", flexDirection: "column", gap: 16 }}>
+              {savings.goals.length === 0 ? (
+                <div className="empty">
+                  <div className="empty-title">No savings goals yet</div>
+                  <div className="empty-desc">Create targets on the Budget page to allocate monthly savings.</div>
+                  <Link to="/budget" className="btn btn-outline btn-sm">Add savings goal</Link>
                 </div>
-                <div className="progress"><span style={{ width: pct + "%" }} /></div>
-              </div>
-            ); })}
-          </div>
+              ) : savings.goals.map((g) => {
+                const saved = savings.contributions.filter((c) => c.goal_id === g.id).reduce((sum, c) => sum + Number(c.amount), 0);
+                const pct = Math.min(100, Math.round(saved / Number(g.target_amount) * 100));
+                return (
+                  <div key={g.id}>
+                    <div style={{ display: "flex", alignItems: "center", gap: 9, marginBottom: 8 }}>
+                      <span style={{ fontWeight: 600, fontSize: 14 }}>{g.name}</span>
+                      <span className="tnum" style={{ marginLeft: "auto", fontSize: 13, color: "var(--muted)" }}>{money(saved)} / {money(g.target_amount)}</span>
+                    </div>
+                    <div className="progress"><span style={{ width: pct + "%" }} /></div>
+                  </div>
+                );
+              })}
+            </div>
+          )}
         </section>
 
         <section className="card">
           <div className="card-head">
             <div className="card-title">Recent Transactions</div>
-            <Link to="/spending" style={{ marginLeft: "auto", fontSize: 12, fontWeight: 600, textDecoration: "none", color: "var(--teal)" }}>View all -&gt;</Link>
+            <Link to="/spending" style={{ marginLeft: "auto", fontSize: 13, fontWeight: 600, textDecoration: "none", color: "var(--teal)" }}>View all →</Link>
           </div>
-          {recent.length === 0 ? (
-            <div className="empty">No transactions this month.</div>
+          {monthTxLoading ? (
+            <div className="skeleton-stack" aria-busy="true">
+              <div className="skeleton skeleton-line" style={{ height: 42 }} />
+              <div className="skeleton skeleton-line" style={{ height: 42 }} />
+              <div className="skeleton skeleton-line" style={{ height: 42 }} />
+            </div>
+          ) : recent.length === 0 ? (
+            <div className="empty">
+              <div className="empty-title">No transactions this month</div>
+              <Link to="/spending" className="btn btn-outline btn-sm">Open Spending</Link>
+            </div>
           ) : (
-            recent.map((t, i) => {
+            recent.map((t) => {
               const income = t.amount > 0;
               return (
                 <div className="row" key={t.id}>
-                  <div className="row-ico" style={{ background: income ? "var(--green-soft)" : "var(--teal-soft)", color: "var(--ink)" }}>
+                  <div className="row-ico" style={{ background: income ? "var(--green-soft)" : "var(--teal-soft)", color: "var(--ink)" }} aria-hidden="true">
                     {emojiFor(t.category)}
                   </div>
-                  <div style={{ minWidth: 0 }}>
+                  <div style={{ minWidth: 0, flex: 1 }}>
                     <div className="row-name">{t.item}</div>
-                    <div className="row-sub">{t.category || "Uncategorized"}</div>
+                    <div className="row-sub tnum">{t.category || "Uncategorized"} · {t.date}</div>
                   </div>
-                  <div className="row-sub" style={{ marginLeft: "auto" }}>{t.date}</div>
-                  <div className="row-name" style={{ width: 110, textAlign: "right", color: income ? "var(--green)" : "var(--ink)" }}>
+                  <div className="row-name amount-cell" style={{ color: income ? "var(--green)" : "var(--ink)" }}>
                     {signed(t.amount)}
                   </div>
                 </div>

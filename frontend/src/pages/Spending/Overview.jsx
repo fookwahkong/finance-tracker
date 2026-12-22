@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import {
   createTransaction, updateTransaction, deleteTransaction, getFxRate,
@@ -11,6 +11,8 @@ import { applyClaimAdjustments, receivedTotal, variance, allocatedByCredit, clai
 import ClaimSplitDialog from "./ClaimSplitDialog";
 import ClaimRepaymentDialog from "./ClaimRepaymentDialog";
 import { dragPreviewPosition, useClaimDrag } from "../../hooks/useClaimDrag";
+import { useModalFocus } from "../../hooks/useModalFocus";
+import ConfirmDialog from "../../components/ConfirmDialog";
 
 const METHODS = [
   { value: "cash", label: "Cash" },
@@ -46,6 +48,7 @@ export default function Overview({
   categories,
   claims = [],
   claimLinks = [],
+  loading = false,
   onChanged,
   reloadClaims,
   period,
@@ -81,6 +84,11 @@ export default function Overview({
   const [dropTargetId, setDropTargetId] = useState(null);
   const [showAllOut, setShowAllOut] = useState(false);
   const [showAllIn, setShowAllIn] = useState(false);
+  const [confirmAction, setConfirmAction] = useState(null);
+  const [confirmBusy, setConfirmBusy] = useState(false);
+  const [confirmError, setConfirmError] = useState("");
+  const txDialogRef = useRef(null);
+  const txDateRef = useRef(null);
   const { dragPreview, startDrag, moveDrag, endDrag } = useClaimDrag();
 
   // Live rate for the grey SGD preview under a CNY amount in the form —
@@ -140,8 +148,13 @@ export default function Overview({
   useEffect(() => {
     if (!menuFor) return;
     const close = () => setMenuFor(null);
+    const onKey = (e) => { if (e.key === "Escape") setMenuFor(null); };
     document.addEventListener("click", close);
-    return () => document.removeEventListener("click", close);
+    document.addEventListener("keydown", onKey);
+    return () => {
+      document.removeEventListener("click", close);
+      document.removeEventListener("keydown", onKey);
+    };
   }, [menuFor]);
 
   const filtered = useMemo(() => (
@@ -292,10 +305,18 @@ export default function Overview({
     setExpandedClaims((m) => ({ ...m, [id]: !m[id] }));
   }
 
-  async function onSettle(claimId) {
-    if (!window.confirm("Mark this claim as all accounted for?")) return;
-    await settleClaim(claimId);
-    reloadClaims?.();
+  function onSettle(claimId) {
+    setConfirmError("");
+    setConfirmAction({
+      title: "Close this claim?",
+      body: "Mark this claim as all accounted for? You can reopen it later if needed.",
+      confirmLabel: "Close claim",
+      tone: "primary",
+      run: async () => {
+        await settleClaim(claimId);
+        reloadClaims?.();
+      },
+    });
   }
 
   async function onReopen(claimId) {
@@ -303,10 +324,18 @@ export default function Overview({
     reloadClaims?.();
   }
 
-  async function onDelete(claimId) {
-    if (!window.confirm("Mark this transaction as not shared? This deletes any linked credits to the claim.")) return;
-    await deleteClaim(claimId);
-    reloadClaims?.();
+  function onDelete(claimId) {
+    setConfirmError("");
+    setConfirmAction({
+      title: "Remove shared claim?",
+      body: "Mark this transaction as not shared? This deletes any linked credits to the claim.",
+      confirmLabel: "Delete claim",
+      tone: "danger",
+      run: async () => {
+        await deleteClaim(claimId);
+        reloadClaims?.();
+      },
+    });
   }
 
   function openRepayment(claim, participant, creditId) {
@@ -346,12 +375,37 @@ export default function Overview({
       setRepaymentSaving(false);
     }
   }
-  async function handleDelete(id) {
-    if (window.confirm("Delete this transaction?")) {
-      await deleteTransaction(id);
-      onChanged();
+
+  function handleDelete(id) {
+    setConfirmError("");
+    setConfirmAction({
+      title: "Delete transaction?",
+      body: "This transaction will be permanently removed from your records. This cannot be undone.",
+      confirmLabel: "Delete",
+      tone: "danger",
+      run: async () => {
+        await deleteTransaction(id);
+        onChanged();
+      },
+    });
+  }
+
+  async function runConfirmedAction() {
+    if (!confirmAction) return;
+    setConfirmBusy(true);
+    setConfirmError("");
+    try {
+      await confirmAction.run();
+      setConfirmAction(null);
+    } catch (err) {
+      const detail = err?.response?.data?.detail;
+      setConfirmError(typeof detail === "string" ? detail : "Action failed. Please try again.");
+    } finally {
+      setConfirmBusy(false);
     }
   }
+
+  useModalFocus(txDialogRef, txDateRef, closeTransactionModal, { open: adding, blocked: saving });
 
   function downloadCsv() {
     const head = ["date", "item", "category", "amount", "source"];
@@ -373,17 +427,17 @@ export default function Overview({
       {periodSelector}
 
       {/* Toolbar */}
-      <div className="card" style={{ padding: "16px 20px" }}>
+      <div className="card" style={{ padding: "14px 18px" }}>
         <div style={{ display: "flex", alignItems: "center", gap: 12, flexWrap: "wrap" }}>
           <div className="field" style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
-            <span className="field-label">Category</span>
-            <select className="select" style={{ width: "auto" }} value={catFilter} onChange={(e) => setCatFilter(e.target.value)}>
+            <label className="field-label" htmlFor="overview-cat-filter">Category</label>
+            <select id="overview-cat-filter" className="select" style={{ width: "auto" }} value={catFilter} onChange={(e) => setCatFilter(e.target.value)}>
               <option value="all">All categories</option>
               {categories.map((c) => <option key={c.id} value={c.name}>{c.name}</option>)}
               <option value="Uncategorized">Uncategorized</option>
             </select>
           </div>
-          <div style={{ marginLeft: "auto", display: "flex", gap: 10 }}>
+          <div style={{ marginLeft: "auto", display: "flex", gap: 8, flexWrap: "wrap" }}>
             <button type="button" className="btn btn-outline" onClick={downloadCsv}>⤓ Download CSV</button>
             <button type="button" className="btn btn-primary" onClick={openAdd}>+ New transaction</button>
           </div>
@@ -392,7 +446,7 @@ export default function Overview({
 
       {adding && createPortal(
         <div className="modal-backdrop" role="presentation" onMouseDown={closeTransactionModal}>
-          <div className="modal-panel" role="dialog" aria-modal="true" aria-labelledby="transaction-modal-title" onMouseDown={(e) => e.stopPropagation()}>
+          <div ref={txDialogRef} className="modal-panel" role="dialog" aria-modal="true" aria-labelledby="transaction-modal-title" onMouseDown={(e) => e.stopPropagation()}>
             <div className="modal-head">
               <div>
                 <div id="transaction-modal-title" className="modal-title">
@@ -402,24 +456,24 @@ export default function Overview({
                   {editingId ? "Update the transaction details and save your changes." : "Enter the transaction details and save it."}
                 </div>
               </div>
-              <button type="button" className="btn btn-ghost btn-icon" aria-label="Close" onClick={closeTransactionModal} disabled={saving}>x</button>
+              <button type="button" className="btn btn-ghost btn-icon" aria-label="Close" onClick={closeTransactionModal} disabled={saving}>×</button>
             </div>
             <form onSubmit={handleSubmit}>
               {submitError && <div className="form-error" role="alert">{submitError}</div>}
               <div className="form-grid modal-form-grid">
                 <div className="field">
-                  <label className="field-label">Date</label>
-                  <input className="input" type="date" required value={form.date} onChange={(e) => setForm({ ...form, date: e.target.value })} />
+                  <label className="field-label" htmlFor="tx-date">Date</label>
+                  <input ref={txDateRef} id="tx-date" className="input" type="date" required value={form.date} onChange={(e) => setForm({ ...form, date: e.target.value })} />
                 </div>
                 <div className="field">
-                  <label className="field-label">Item</label>
-                  <input className="input" type="text" required placeholder="Coffee, Salary..." value={form.item} onChange={(e) => setForm({ ...form, item: e.target.value })} />
+                  <label className="field-label" htmlFor="tx-item">Item</label>
+                  <input id="tx-item" className="input" type="text" required placeholder="Coffee, Salary…" value={form.item} onChange={(e) => setForm({ ...form, item: e.target.value })} />
                 </div>
                 <div className="field">
-                  <label className="field-label">Amount</label>
-                  <input className="input" type="number" step="0.01" required placeholder="-50 or +1000" value={form.amount} onChange={(e) => setForm({ ...form, amount: e.target.value })} />
+                  <label className="field-label" htmlFor="tx-amount">Amount</label>
+                  <input id="tx-amount" className="input tnum" type="number" step="0.01" required placeholder="-50 or +1000" value={form.amount} onChange={(e) => setForm({ ...form, amount: e.target.value })} />
                   {form.currency === "CNY" && (
-                    <div style={{ marginTop: 4, fontSize: 12, color: "var(--muted)" }}>
+                    <div className="tnum" style={{ marginTop: 4, fontSize: 12, color: "var(--muted)" }}>
                       {form.amount && cnySgdRate != null
                         ? `≈ ${sgd(Number(form.amount) * cnySgdRate)}`
                         : "Fetching SGD rate…"}
@@ -427,21 +481,21 @@ export default function Overview({
                   )}
                 </div>
                 <div className="field">
-                  <label className="field-label">Currency</label>
-                  <select className="select" value={form.currency} onChange={(e) => setForm({ ...form, currency: e.target.value })}>
+                  <label className="field-label" htmlFor="tx-currency">Currency</label>
+                  <select id="tx-currency" className="select" value={form.currency} onChange={(e) => setForm({ ...form, currency: e.target.value })}>
                     {CURRENCIES.map((c) => <option key={c.value} value={c.value}>{c.label}</option>)}
                   </select>
                 </div>
                 <div className="field">
-                  <label className="field-label">Category</label>
-                  <select className="select" value={form.category} onChange={(e) => setForm({ ...form, category: e.target.value })}>
+                  <label className="field-label" htmlFor="tx-category">Category</label>
+                  <select id="tx-category" className="select" value={form.category} onChange={(e) => setForm({ ...form, category: e.target.value })}>
                     <option value="">None</option>
                     {categories.map((c) => <option key={c.id} value={c.name}>{c.name}</option>)}
                   </select>
                 </div>
                 <div className="field">
-                  <label className="field-label">Method</label>
-                  <select className="select" value={form.source} onChange={(e) => setForm({ ...form, source: e.target.value })}>
+                  <label className="field-label" htmlFor="tx-method">Method</label>
+                  <select id="tx-method" className="select" value={form.source} onChange={(e) => setForm({ ...form, source: e.target.value })}>
                     {METHODS.map((m) => <option key={m.value} value={m.value}>{m.label}</option>)}
                   </select>
                 </div>
@@ -449,7 +503,7 @@ export default function Overview({
               <div className="modal-actions">
                 <button type="button" className="btn btn-outline" onClick={closeTransactionModal} disabled={saving}>Cancel</button>
                 <button type="submit" className="btn btn-primary" disabled={saving}>
-                  {saving ? "Saving..." : editingId ? "Save changes" : "Save transaction"}
+                  {saving ? "Saving…" : editingId ? "Save changes" : "Save transaction"}
                 </button>
               </div>
             </form>
@@ -470,9 +524,19 @@ export default function Overview({
         </div>,
         document.body
       )}
-      {monthTx.length === 0 ? (
+      {loading ? (
+        <section className="card skeleton-stack" aria-busy="true" aria-label="Loading spending">
+          <div className="skeleton skeleton-title" />
+          <div className="skeleton skeleton-line" style={{ height: 44 }} />
+          <div className="skeleton skeleton-line" style={{ height: 44 }} />
+          <div className="skeleton skeleton-line" style={{ height: 44 }} />
+        </section>
+      ) : monthTx.length === 0 ? (
         <section className="card">
-          <div className="empty">{emptyMessage}</div>
+          <div className="empty">
+            <div className="empty-title">{emptyMessage}</div>
+            <button type="button" className="btn btn-primary btn-sm" onClick={openAdd}>+ New transaction</button>
+          </div>
         </section>
       ) : (
         <>
@@ -504,9 +568,9 @@ export default function Overview({
                 <div style={{ display: "flex", alignItems: "center", justifyContent: "center" }}>
                   <div className="donut" style={{ width: 200, height: 200 }}>
                     <div className="donut-ring" style={{ width: 200, height: 200, background: donutGradient(catRows.moneyOut.map((c) => ({ value: -c.value, color: c.color }))) }} />
-                    <div className="donut-hole" style={{ inset: 38 }}>
-                      <div style={{ fontSize: 12, color: "var(--muted-2)" }}>Total spending</div>
-                      <div style={{ fontSize: 26, fontWeight: 800 }}>{money(breakdownSpend).replace(/\.\d+$/, "")}</div>
+                    <div className="donut-hole" style={{ inset: 36 }}>
+                      <div style={{ fontSize: 12, color: "var(--muted)" }}>Total spending</div>
+                      <div className="tnum" style={{ fontSize: 24, fontWeight: 700, letterSpacing: "-0.025em" }}>{money(breakdownSpend).replace(/\.\d+$/, "")}</div>
                     </div>
                   </div>
                 </div>
@@ -576,22 +640,22 @@ export default function Overview({
                             endDrag();
                           } : undefined}
                         >
-                          <div className="row-ico" style={{ background: income ? "var(--green-soft)" : "var(--teal-soft)" }}>
+                          <div className="row-ico" style={{ background: income ? "var(--green-soft)" : "var(--teal-soft)" }} aria-hidden="true">
                             {emojiFor(t.category)}
                           </div>
                           <div style={{ minWidth: 0, flex: 1 }}>
                             <div className="row-name">{t.item}</div>
-                            <div style={{ display: "flex", alignItems: "center", gap: 8, marginTop: 3 }}>
+                            <div className="row-meta">
                               {t.category && <span className="chip">{t.category}</span>}
                               {t.source && <span className="row-sub">· {methodLabel(t.source)}</span>}
                               {creditAllocated > 0 && (
-                                <span className="chip" style={{ background: "var(--amber-soft)", color: "var(--amber)" }}>
+                                <span className="chip tnum" style={{ background: "var(--amber-soft)", color: "var(--amber)" }}>
                                   {money(creditAllocated)} claimed
                                 </span>
                               )}
                               {v !== 0 && (
                                 <span
-                                  className="chip"
+                                  className="chip tnum"
                                   style={
                                     settled
                                       ? { background: v > 0 ? "var(--green-soft)" : "var(--red-soft)", color: v > 0 ? "var(--green)" : "var(--red)" }
@@ -613,29 +677,36 @@ export default function Overview({
                                   {settled ? "Closed" : "All accounted for"}
                                 </span>
                               )}
-
                             </div>
                           </div>
-                          <div style={{ width: 110, textAlign: "right" }}>
+                          <div className="amount-cell">
                             <div className="row-name" style={{ color: income ? "var(--green)" : "var(--ink)" }}>
                               {t.currency === "CNY" ? signed(t.foreign_amount, "¥") : signed(displayAmount)}
                             </div>
                             {t.currency === "CNY" && (
-                              <div style={{ fontSize: 11, color: "var(--muted)" }}>{sgd(displayAmount)}</div>
+                              <div className="tnum" style={{ fontSize: 11.5, color: "var(--muted)" }}>{sgd(displayAmount)}</div>
                             )}
                           </div>
                           <div className="dd" style={{ flex: "none" }}>
-                            <button className="btn btn-ghost btn-icon" aria-label="Transaction actions" onClick={(e) => { e.stopPropagation(); setMenuFor(menuFor === t.id ? null : t.id); }}>⋯</button>
+                            <button
+                              type="button"
+                              className="btn btn-ghost btn-icon"
+                              aria-label="Transaction actions"
+                              aria-expanded={menuFor === t.id}
+                              onClick={(e) => { e.stopPropagation(); setMenuFor(menuFor === t.id ? null : t.id); }}
+                            >
+                              ⋯
+                            </button>
                             {menuFor === t.id && (
-                              <div className="dd-menu" style={{ top: 38, minWidth: 140 }}>
-                                <div className="dd-item" onClick={(e) => { e.stopPropagation(); setMenuFor(null); startEdit(t); }}>✎ Edit</div>
+                              <div className="dd-menu" role="menu" style={{ top: 38, minWidth: 165 }}>
+                                <button type="button" role="menuitem" className="dd-item" onClick={(e) => { e.stopPropagation(); setMenuFor(null); startEdit(t); }}>✎ Edit</button>
                                 {t.amount < 0 && !claimByDebit[t.id] && (
-                                  <div className="dd-item" onClick={(e) => { e.stopPropagation(); setMenuFor(null); openShareDialog(t); }}>Mark as shared</div>
+                                  <button type="button" role="menuitem" className="dd-item" onClick={(e) => { e.stopPropagation(); setMenuFor(null); openShareDialog(t); }}>Mark as shared</button>
                                 )}
                                 {extraRowActions?.(t)?.map((action) => (
-                                  <div key={action.label} className="dd-item" onClick={(e) => { e.stopPropagation(); setMenuFor(null); action.onClick(t); }}>{action.label}</div>
+                                  <button type="button" role="menuitem" key={action.label} className="dd-item" onClick={(e) => { e.stopPropagation(); setMenuFor(null); action.onClick(t); }}>{action.label}</button>
                                 ))}
-                                <div className="dd-item" onClick={(e) => { e.stopPropagation(); setMenuFor(null); handleDelete(t.id); }}>✕ Delete</div>
+                                <button type="button" role="menuitem" className="dd-item is-danger" onClick={(e) => { e.stopPropagation(); setMenuFor(null); handleDelete(t.id); }}>✕ Delete</button>
                               </div>
                             )}
                           </div>
@@ -644,17 +715,23 @@ export default function Overview({
                           const claim = claimByDebit[t.id];
                           const people = participantsForClaim(claim).filter((participant) => !participant.isOwner);
                           return (
-                            <div className="claim-nest" style={{ marginLeft: 52, marginBottom: 8 }}>
-                              <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
-                                <button type="button" className="btn btn-ghost btn-icon" onClick={() => toggleClaim(claim.id)} aria-label="Toggle linked credits">
-                                  {expandedClaims[claim.id] ? "v" : ">"}
+                            <div className="claim-nest">
+                              <div className="claim-nest-bar">
+                                <button
+                                  type="button"
+                                  className="btn btn-ghost btn-icon"
+                                  onClick={() => toggleClaim(claim.id)}
+                                  aria-label="Toggle linked credits"
+                                  aria-expanded={!!expandedClaims[claim.id]}
+                                >
+                                  {expandedClaims[claim.id] ? "▾" : "▸"}
                                 </button>
                                 {!settled && <span className="row-sub">Drag a repayment onto the person who paid you.</span>}
-                                <span style={{ marginLeft: "auto", display: "flex", gap: 8 }}>
-                                  {!settled && <button type="button" className="btn btn-outline" onClick={() => onSettle(claim.id)}>Close claim</button>}
-                                  {settled && <button type="button" className="btn btn-ghost" onClick={() => onReopen(claim.id)}>Reopen</button>}
-                                  {!settled && <button type="button" className="btn btn-outline" onClick={() => openRepaymentPicker(claim, people, t.date)}>Choose repayment</button>}
-                                  {!settled && <button type="button" className="btn btn-outline" onClick={() => onDelete(claim.id)}>Delete</button>}
+                                <span className="claim-nest-actions">
+                                  {!settled && <button type="button" className="btn btn-outline btn-sm" onClick={() => onSettle(claim.id)}>Close claim</button>}
+                                  {settled && <button type="button" className="btn btn-ghost btn-sm" onClick={() => onReopen(claim.id)}>Reopen</button>}
+                                  {!settled && <button type="button" className="btn btn-outline btn-sm" onClick={() => openRepaymentPicker(claim, people, t.date)}>Choose repayment</button>}
+                                  {!settled && <button type="button" className="btn btn-danger btn-sm" onClick={() => onDelete(claim.id)}>Delete</button>}
                                 </span>
                               </div>
                               {expandedClaims[claim.id] && people.map((participant) => {
@@ -740,6 +817,18 @@ export default function Overview({
           )}
         </>
       )}
+
+      <ConfirmDialog
+        open={confirmAction !== null}
+        title={confirmAction?.title || ""}
+        body={confirmAction?.body || ""}
+        confirmLabel={confirmAction?.confirmLabel || "Confirm"}
+        tone={confirmAction?.tone || "danger"}
+        busy={confirmBusy}
+        error={confirmError}
+        onConfirm={runConfirmedAction}
+        onCancel={() => { setConfirmAction(null); setConfirmError(""); }}
+      />
     </>
   );
 }

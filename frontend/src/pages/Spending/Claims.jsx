@@ -57,8 +57,8 @@ export default function Claims({ claims, transactions = [] }) {
               <div className="claim-summary" aria-label="Claim summary">
                 <div><span>Total paid</span><strong>{money(claim.total)}</strong></div>
                 <div><span>Your share</span><strong>{money(owner?.shareAmount || 0)}</strong></div>
-                <div><span>Received</span><strong className="pos">{money(received)}</strong></div>
-                <div><span>{remaining < 0 ? "Overpaid" : "Still owed"}</span><strong className={remaining > 0 ? "neg" : "pos"}>{money(remaining)}</strong></div>
+                <div><span>Received</span><strong className="pos">+{money(received)}</strong></div>
+                <div><span>{remaining < 0 ? "Overpaid" : "Still owed"}</span><strong className={remaining > 0 ? "neg" : "pos"}>{remaining > 0 ? "−" : "+"}{money(remaining)}</strong></div>
               </div>
 
               <div className="claim-people">

@@ -1,10 +1,12 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { Link } from "react-router-dom";
 import { getNetWorth, upsertNetWorth, deleteNetWorth, getFxRate } from "../api/client";
 import { cashForMonth, netFlowMap } from "../lib/aggregate";
 import { money, currentMonth, monthLabel } from "../lib/format";
 import { usePortfolioValue } from "../pages/Investments/hooks/usePortfolioValue";
+import { useModalFocus } from "../hooks/useModalFocus";
+import ConfirmDialog from "./ConfirmDialog";
 
 export default function NetWorthCard({ transactions }) {
   const [month, setMonth] = useState(currentMonth());
@@ -12,9 +14,17 @@ export default function NetWorthCard({ transactions }) {
   const [open, setOpen] = useState(false);
   const [draft, setDraft] = useState("");
   const [saving, setSaving] = useState(false);
+  const [error, setError] = useState("");
+  const [confirmRemove, setConfirmRemove] = useState(false);
+  const dialogRef = useRef(null);
+  const inputRef = useRef(null);
 
   // Whether the selected month already has a saved anchor (enables removal).
   const hasAnchor = anchors.some((a) => a.month === month);
+
+  useModalFocus(dialogRef, inputRef, () => {
+    if (!saving) setOpen(false);
+  }, { open: open && !confirmRemove, blocked: saving });
 
   function load() {
     getNetWorth().then(setAnchors).catch(() => setAnchors([]));
@@ -42,18 +52,25 @@ export default function NetWorthCard({ transactions }) {
   function openCash() {
     const existing = anchors.find((a) => a.month === month);
     setDraft(existing ? String(existing.cash) : "");
+    setError("");
     setOpen(true);
   }
 
   async function save(e) {
     e.preventDefault();
     const amount = Number(draft);
-    if (draft.trim() === "" || Number.isNaN(amount)) return;
+    if (draft.trim() === "" || Number.isNaN(amount)) {
+      setError("Enter a valid numeric cash balance.");
+      return;
+    }
     setSaving(true);
+    setError("");
     try {
       await upsertNetWorth(month, amount);
       setOpen(false);
       load();
+    } catch (err) {
+      setError(err?.response?.data?.detail || "Unable to save cash balance. Please try again.");
     } finally {
       setSaving(false);
     }
@@ -61,10 +78,14 @@ export default function NetWorthCard({ transactions }) {
 
   async function remove() {
     setSaving(true);
+    setError("");
     try {
       await deleteNetWorth(month);
+      setConfirmRemove(false);
       setOpen(false);
       load();
+    } catch (err) {
+      setError(err?.response?.data?.detail || "Unable to remove cash anchor.");
     } finally {
       setSaving(false);
     }
@@ -77,52 +98,73 @@ export default function NetWorthCard({ transactions }) {
         <input
           className="input"
           type="month"
+          aria-label="Net worth month"
           style={{ width: "auto", marginLeft: "auto" }}
           value={month}
           onChange={(e) => setMonth(e.target.value)}
         />
       </div>
-      <div style={{ display: "flex", alignItems: "baseline", gap: 12, marginBottom: 18 }}>
-        <div style={{ fontSize: 38, fontWeight: 800, letterSpacing: "-1px" }}>{money(netWorth)}</div>
-        <div style={{ fontSize: 12, color: "var(--muted)" }}>{monthLabel(month)}</div>
+      <div className="nw-hero">
+        <div className="nw-balance">{money(netWorth)}</div>
+        <div className="nw-period">{monthLabel(month)}</div>
       </div>
-      <div className="networth-split" style={{ display: "grid", gap: 14 }}>
-        <button
-          type="button"
-          onClick={openCash}
-          style={{ textAlign: "left", background: "#f6f8f8", borderRadius: 14, padding: 16, border: "none", cursor: "pointer" }}
-        >
+      <div className="networth-split">
+        <button type="button" onClick={openCash} className="nw-tile">
           <div className="stat-label">Cash</div>
-          <div style={{ fontSize: 22, fontWeight: 800 }}>{cash === null ? "—" : (cash < 0 ? "-": "") + money(cash)}</div>
-          <div style={{ fontSize: 14, color: "var(--muted-2)", marginTop: 4 }}>Tap to set this month</div>
+          <div className="nw-tile-val">{cash === null ? "—" : (cash < 0 ? "−" : "") + money(cash)}</div>
+          <div className="nw-tile-note">Tap to set this month</div>
         </button>
-        <Link
-          to="/investment"
-          style={{ textAlign: "left", background: "#f6f8f8", borderRadius: 14, padding: 16, textDecoration: "none", color: "inherit", display: "block" }}
-        >
+        <Link to="/investment" className="nw-tile">
           <div className="stat-label">Investment</div>
-          <div style={{ fontSize: 22, fontWeight: 800 }}>{investment == null ? "—" : money(investment)}</div>
-          <div style={{ fontSize: 14, color: "var(--muted-2)", marginTop: 4 }}>
-            {investmentSgd != null ? "USD holdings × daily SGD rate" : "USD holdings (converting…)"} {`(1 USD = ${fxRate} SGD)`}
+          <div className="nw-tile-val">{investment == null ? "—" : money(investment)}</div>
+          <div className="nw-tile-note">
+            {investmentSgd != null ? "USD holdings × daily SGD rate" : "USD holdings (converting…)"}
+            {fxRate != null ? ` (1 USD = ${fxRate} SGD)` : ""}
           </div>
         </Link>
       </div>
 
       {open && createPortal(
         <div className="modal-backdrop" role="presentation" onMouseDown={() => !saving && setOpen(false)}>
-          <div className="modal-panel" role="dialog" aria-modal="true" onMouseDown={(e) => e.stopPropagation()}>
+          <div
+            ref={dialogRef}
+            className="modal-panel"
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="nw-modal-title"
+            onMouseDown={(e) => e.stopPropagation()}
+          >
             <div className="modal-head">
-              <div className="modal-title">Cash for {monthLabel(month)}</div>
-              <button type="button" className="btn btn-ghost btn-icon" aria-label="Close" onClick={() => setOpen(false)} disabled={saving}>x</button>
+              <div>
+                <div id="nw-modal-title" className="modal-title">Cash for {monthLabel(month)}</div>
+                <div className="modal-sub">Set your cash anchor balance for this month.</div>
+              </div>
+              <button type="button" className="btn btn-ghost btn-icon" aria-label="Close" onClick={() => setOpen(false)} disabled={saving}>×</button>
             </div>
             <form onSubmit={save}>
+              {error && <div className="form-error" role="alert">{error}</div>}
               <div className="field">
-                <label className="field-label">Cash balance</label>
-                <input className="input" type="number" step="0.01" required autoFocus value={draft} onChange={(e) => setDraft(e.target.value)} />
+                <label className="field-label" htmlFor="nw-cash-input">Cash balance</label>
+                <input
+                  ref={inputRef}
+                  id="nw-cash-input"
+                  className="input tnum"
+                  type="number"
+                  step="0.01"
+                  required
+                  value={draft}
+                  onChange={(e) => { setDraft(e.target.value); setError(""); }}
+                />
               </div>
               <div className="modal-actions">
                 {hasAnchor && (
-                  <button type="button" className="btn btn-ghost" style={{ marginRight: "auto", color: "var(--red)" }} onClick={remove} disabled={saving}>
+                  <button
+                    type="button"
+                    className="btn btn-danger"
+                    style={{ marginRight: "auto" }}
+                    onClick={() => setConfirmRemove(true)}
+                    disabled={saving}
+                  >
                     Remove anchor
                   </button>
                 )}
@@ -134,6 +176,17 @@ export default function NetWorthCard({ transactions }) {
         </div>,
         document.body
       )}
+
+      <ConfirmDialog
+        open={confirmRemove}
+        title={`Remove ${monthLabel(month)} anchor?`}
+        body="Cash for this month will fall back to being derived from your previous anchor and transactions."
+        confirmLabel="Remove anchor"
+        busy={saving}
+        error={error}
+        onConfirm={remove}
+        onCancel={() => { setConfirmRemove(false); setError(""); }}
+      />
     </section>
   );
 }
