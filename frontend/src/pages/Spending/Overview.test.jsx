@@ -306,9 +306,9 @@ describe("Overview period", () => {
 
   it("excludes Transfer and Investment transactions from Spending totals and list", () => {
     const txs = [
-      { id: "t1", date: "2026-08-15", item: "Dinner", amount: -40, category: "Food & Drink" },
-      { id: "t2", date: "2026-08-16", item: "YOU TECHNOLOGIES GROUP payment", amount: -500, category: "Transfer", tx_type: "standard" },
-      { id: "t3", date: "2026-08-17", item: "Syfe Top-up", amount: -1000, category: "Investment" },
+      { id: "t1", date: "2026-08-20", item: "Dinner", amount: -40, category: "Food & Drink" },
+      { id: "t2", date: "2026-08-21", item: "YOU TECHNOLOGIES GROUP payment", amount: -500, category: "Transfer", tx_type: "standard" },
+      { id: "t3", date: "2026-08-22", item: "Syfe Top-up", amount: -1000, category: "Investment" },
     ];
     render(
       <Overview
