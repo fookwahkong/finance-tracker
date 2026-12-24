@@ -94,10 +94,29 @@ def _format_recorded_tx(tx: dict) -> str:
     )
 
 
+def _default_investment_account_id(db) -> str | None:
+    try:
+        rows = (
+            db.table("accounts")
+            .select("id,type")
+            .eq("type", "investment")
+            .order("name")
+            .limit(1)
+            .execute()
+            .data
+            or []
+        )
+        return rows[0]["id"] if rows else None
+    except Exception:
+        return None
+
+
 def _apply_memory_and_insert(
     db, candidate: dict, cats: list[str], rules: list[dict], recent_txs: list[dict]
 ) -> tuple[str, dict]:
-    """Enrich candidate with merchant memory, validate, dedupe, and insert."""
+    """Enrich candidate with merchant memory, validate, dedupe, insert, and remember."""
+    from core.merchants import learn_merchant_rule
+
     raw_item = candidate.get("item") or ""
     rule = match_merchant_rule(raw_item, rules)
     if rule:
@@ -120,10 +139,26 @@ def _apply_memory_and_insert(
 
     payload = validated.model_dump()
     payload["date"] = payload["date"].isoformat()
-    if payload.get("account_id") is None:
-        payload.pop("account_id", None)
+    if validated.category == "Investment" and not payload.get("transfer_account_id"):
+        inv_id = _default_investment_account_id(db)
+        if inv_id and inv_id != payload.get("account_id"):
+            payload["transfer_account_id"] = inv_id
+    for optional_key in ("account_id", "transfer_account_id", "tx_type"):
+        if payload.get(optional_key) is None:
+            payload.pop(optional_key, None)
+
     tx = db.table("transactions").insert(payload).execute().data[0]
     recent_txs.append(tx)
+    if rule is None and validated.category and raw_item:
+        learned = learn_merchant_rule(
+            db,
+            item=raw_item,
+            category=validated.category,
+            account_id=validated.account_id,
+            display_name=validated.item,
+        )
+        if learned:
+            rules.insert(0, learned)
     return "created", tx
 
 

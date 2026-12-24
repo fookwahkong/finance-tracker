@@ -132,15 +132,47 @@ def test_seed_rules_from_history_uses_majority_and_skips_others():
         },
         {"date": "2026-08-02", "item": "FairPrice", "category": "Food", "account_id": None},
         {"date": "2026-08-03", "item": "Random Store", "category": "Others"},
+        {"date": "2026-08-03", "item": "One-Off Prize Shop", "category": "Shopping"},
         {"date": "2026-08-04", "item": "Already Known", "category": "Transport"},
-        {"date": "2026-08-04", "item": "Transfer", "category": "Transfer", "tx_type": "transfer"},
+        {"date": "2026-08-05", "item": "Already Known", "category": "Transport"},
+        # Manual account-to-account transfer (source='transfer') is skipped
+        {
+            "date": "2026-08-04",
+            "item": "DBS -> YouTrip",
+            "category": "Transfer",
+            "tx_type": "transfer",
+            "source": "transfer",
+        },
+        {
+            "date": "2026-08-05",
+            "item": "DBS -> YouTrip",
+            "category": "Transfer",
+            "tx_type": "transfer",
+            "source": "transfer",
+        },
+        # Bank-ingested Transfer merchant (2+ times) IS seeded so future top-ups auto-tag as Transfer
+        {
+            "date": "2026-08-06",
+            "item": "YOU TECHNOLOGIES GROUP payment",
+            "category": "Transfer",
+            "tx_type": "transfer",
+            "source": "giro",
+        },
+        {
+            "date": "2026-08-07",
+            "item": "YOU TECHNOLOGIES GROUP payment",
+            "category": "Transfer",
+            "tx_type": "transfer",
+            "source": "giro",
+        },
     ]
     existing = [{"merchant_key": "already known", "category": "Transport"}]
-    seeded = seed_rules_from_history(txs, existing)
-    assert len(seeded) == 1
-    assert seeded[0]["merchant_key"] == "fairprice"
-    assert seeded[0]["category"] == "Groceries"
-    assert seeded[0]["default_account_id"] == "acc1"
+    seeded = seed_rules_from_history(txs, existing, min_occurrences=2)
+    by_key = {r["merchant_key"]: r for r in seeded}
+    assert set(by_key.keys()) == {"fairprice", "you technologies group payment"}
+    assert by_key["fairprice"]["category"] == "Groceries"
+    assert by_key["fairprice"]["default_account_id"] == "acc1"
+    assert by_key["you technologies group payment"]["category"] == "Transfer"
 
 
 def test_email_parser_year_boundary_card_alert_and_fallback():
@@ -360,3 +392,193 @@ def test_telegram_photo_records_receipt_with_memory(monkeypatch):
     assert "Recorded: Ya Kun Kaya Toast" in reply
     assert "Category: Food & Drink" in reply
     assert len(inserted) == 1
+
+
+def test_transfer_and_investment_categories_excluded_everywhere():
+    from core.accounts import is_transfer_tx, net_flow_map
+    from core.calc.reports import monthly_summary
+    from core.travel import transactions_for_group
+    from core.validation import validate_transaction
+    from core.widget import compute_widget_summary
+
+    txs = [
+        {
+            "id": "t1",
+            "date": "2026-08-10",
+            "item": "Dinner",
+            "amount": -40.0,
+            "category": "Food & Drink",
+            "tx_type": "standard",
+            "account_id": "a1",
+        },
+        {
+            "id": "t2",
+            "date": "2026-08-11",
+            "item": "YOU TECHNOLOGIES GROUP payment",
+            "amount": -500.0,
+            "category": "Transfer",
+            "tx_type": "standard",
+            "account_id": "a1",
+        },
+        {
+            "id": "t3",
+            "date": "2026-08-12",
+            "item": "Syfe Top-up",
+            "amount": -1000.0,
+            "category": "Investment",
+            "account_id": "a1",
+        },
+        {
+            "id": "t4",
+            "date": "2026-08-13",
+            "item": "Salary",
+            "amount": 4000.0,
+            "category": "Salary",
+        },
+    ]
+
+    assert is_transfer_tx(txs[0]) is False
+    assert is_transfer_tx(txs[1]) is True
+    assert is_transfer_tx(txs[2]) is True
+
+    # Monthly summary excludes Transfer and Investment
+    summary = monthly_summary(txs)
+    assert summary["total_expenses"] == -40.0
+    assert summary["total_income"] == 4000.0
+    assert "Transfer" not in summary["breakdown"]
+    assert "Investment" not in summary["breakdown"]
+
+    # Widget summary excludes Transfer and Investment
+    from datetime import datetime, timezone
+
+    from tests.test_agent_tools import make_db
+
+    wdb = make_db(
+        {
+            "transactions": txs,
+            "claims": [],
+            "claim_links": [],
+        }
+    )
+    widget = compute_widget_summary(wdb, now=datetime(2026, 8, 15, 12, 0, tzinfo=timezone.utc))
+    assert widget["month_spend"] == 40.0
+
+    # Travel transactions exclude Transfer and Investment
+    group = {"id": "g1", "start_date": "2026-08-01", "end_date": "2026-08-31"}
+    trip_txs = transactions_for_group(txs, group, [])
+    assert [t["id"] for t in trip_txs] == ["t1", "t4"]
+
+    # net_flow_map excludes Transfer and Investment
+    assert net_flow_map(txs) == {"2026-08": 3960.0}
+
+    # validate_transaction accepts Transfer & Investment even when not in categories table,
+    # and automatically marks tx_type = "transfer".
+    val_transfer = validate_transaction(
+        {"date": "2026-08-11", "item": "YouTrip top-up", "amount": -200, "category": "transfer"},
+        ["Food & Drink", "Others"],
+    )
+    assert val_transfer.category == "Transfer"
+    assert val_transfer.tx_type == "transfer"
+
+    val_invest = validate_transaction(
+        {"date": "2026-08-12", "item": "Syfe", "amount": -500, "category": "Investment"},
+        ["Food & Drink", "Others"],
+    )
+    assert val_invest.category == "Investment"
+    assert val_invest.tx_type == "transfer"
+
+
+def test_clear_merchant_rules_router():
+    import backend.routers.merchant_rules as mr
+
+    deleted_ids = []
+
+    class FakeDB:
+        def table(self, name):
+            assert name == "merchant_rules"
+            m = MagicMock()
+            m.select.return_value.execute.return_value.data = [
+                {"id": "r1"},
+                {"id": "r2"},
+            ]
+
+            def do_in(col, ids):
+                assert col == "id"
+                deleted_ids.extend(ids)
+                e = MagicMock()
+                e.execute.return_value.data = [{"id": i} for i in ids]
+                return e
+
+            m.delete.return_value.in_.side_effect = do_in
+            return m
+
+    res = mr.clear_merchant_rules(db=FakeDB())
+    assert res == {"deleted": 2}
+    assert deleted_ids == ["r1", "r2"]
+
+
+def test_quick_ingest_learns_shop_memory_on_first_auto_log(monkeypatch):
+    import backend.routers.ingest as ingest
+    from tests.test_agent_tools import make_db
+
+    inserted_rows = []
+    learned_calls = []
+    base_db = make_db(
+        {
+            "categories": [
+                {"name": "Food & Drink", "type": "expense"},
+                {"name": "Salary", "type": "income"},
+            ],
+            "merchant_rules": [],
+            "accounts": [],
+            "transactions": [],
+        }
+    )
+
+    class CapturingDB:
+        def table(self, name):
+            q = base_db.table(name)
+            if name == "transactions":
+
+                def do_insert(payload):
+                    row = {"id": f"tx-{len(inserted_rows) + 1}", **payload}
+                    inserted_rows.append(row)
+                    m = MagicMock()
+                    m.execute.return_value.data = [row]
+                    return m
+
+                q.insert = do_insert
+            return q
+
+    monkeypatch.setattr("backend.routers.ingest.scoped_client", lambda uid: CapturingDB())
+    monkeypatch.setattr(
+        "backend.routers.ingest.parse_transaction",
+        lambda *_a, **_kw: {
+            "date": "2026-08-12",
+            "item": "ABC XYZ",
+            "amount": -8.50,
+            "currency": "SGD",
+            "category": "Food & Drink",
+            "source": "card",
+        },
+    )
+    monkeypatch.setattr(
+        "backend.routers.ingest.learn_merchant_rule",
+        lambda _db, **kw: learned_calls.append(kw) or {"id": "r-new", **kw},
+    )
+
+    token_info = {
+        "id": "tok-1",
+        "user_id": "u-1",
+        "name": "Apple Pay",
+        "scopes": ["transactions:write"],
+    }
+    res = ingest.quick_ingest(
+        QuickIngestRequest(merchant="ABC XYZ", amount=8.50),
+        token_info=token_info,
+    )
+    assert res["status"] == "created"
+    assert res["matched_rule"] is False
+    assert len(learned_calls) == 1
+    assert learned_calls[0]["item"] == "ABC XYZ"
+    assert learned_calls[0]["category"] == "Food & Drink"

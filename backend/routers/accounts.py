@@ -4,7 +4,7 @@ from fastapi import APIRouter, Depends, HTTPException
 from supabase import Client
 
 from backend.deps import get_db
-from core.accounts import compute_account_balances
+from core.accounts import compute_account_balances, is_transfer_tx
 from core.models import (
     AccountCreate,
     AccountReconcile,
@@ -30,17 +30,19 @@ def list_accounts(db: Client = Depends(get_db)):
         accounts = db.table("accounts").select("*").order("type").order("name").execute().data or []
     except Exception as exc:
         if _is_missing_table_error(exc):
-            return {"accounts": [], "snapshots": [], "migrated": False}
+            return {"accounts": [], "snapshots": [], "transfers": [], "migrated": False}
         raise
 
     transactions = (
         db.table("transactions")
-        .select("id,date,amount,account_id,transfer_account_id,tx_type")
+        .select("id,date,item,category,source,amount,account_id,transfer_account_id,tx_type")
+        .order("date", desc=True)
         .execute()
         .data
         or []
     )
     enriched = compute_account_balances(accounts, transactions)
+    transfers = [tx for tx in transactions if is_transfer_tx(tx)]
 
     try:
         snapshots = db.table("net_worth_snapshots").select("*").order("month").execute().data or []
@@ -50,7 +52,12 @@ def list_accounts(db: Client = Depends(get_db)):
         else:
             raise
 
-    return {"accounts": enriched, "snapshots": snapshots, "migrated": True}
+    return {
+        "accounts": enriched,
+        "snapshots": snapshots,
+        "transfers": transfers,
+        "migrated": True,
+    }
 
 
 @router.post("", status_code=201)

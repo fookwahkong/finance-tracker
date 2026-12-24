@@ -56,6 +56,19 @@ def upsert_merchant_rule(body: MerchantRuleUpsert, db: Client = Depends(get_db))
     return res.data[0]
 
 
+@router.delete("")
+def clear_merchant_rules(db: Client = Depends(get_db)):
+    try:
+        rows = db.table("merchant_rules").select("id").execute().data or []
+        if rows:
+            db.table("merchant_rules").delete().in_("id", [r["id"] for r in rows]).execute()
+    except Exception as exc:
+        if is_missing_table_error(exc):
+            return {"deleted": 0}
+        raise
+    return {"deleted": len(rows)}
+
+
 @router.delete("/{rule_id}", status_code=204)
 def delete_merchant_rule(rule_id: str, db: Client = Depends(get_db)):
     result = db.table("merchant_rules").delete().eq("id", rule_id).execute()
@@ -72,10 +85,13 @@ def seed_merchant_rules(db: Client = Depends(get_db)):
             detail="Merchant rules table not migrated yet. Apply db/012_merchant_rules.sql in Supabase.",
         )
     transactions = (
-        db.table("transactions").select("id,date,item,category,account_id,tx_type").execute().data
+        db.table("transactions")
+        .select("id,date,item,category,account_id,source,tx_type")
+        .execute()
+        .data
         or []
     )
-    candidates = seed_rules_from_history(transactions, existing_rules)
+    candidates = seed_rules_from_history(transactions, existing_rules, min_occurrences=2)
     if not candidates:
         return {"created": 0, "rules": []}
 

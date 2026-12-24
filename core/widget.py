@@ -10,6 +10,7 @@ from datetime import datetime, timedelta
 from decimal import Decimal
 from zoneinfo import ZoneInfo
 
+from core.accounts import is_transfer_tx
 from core.claims import apply_claim_adjustments, summarize_open_claims
 from core.investments import cache as fx_cache
 from core.money import round_money, to_decimal
@@ -45,7 +46,7 @@ def _day_spend_entry(
     foreign_totals: dict[str, Decimal] = {}
 
     for tx in txs:
-        if tx.get("tx_type") == "transfer":
+        if is_transfer_tx(tx):
             continue
         if str(tx.get("date") or "")[:10] != target_date:
             continue
@@ -110,7 +111,7 @@ def compute_widget_summary(db, *, now: datetime | None = None) -> dict:
     fx_degraded_flag = [False]
     month_spend = Decimal("0")
     for tx in adjusted_txs:
-        if tx.get("tx_type") == "transfer":
+        if is_transfer_tx(tx):
             continue
         if not str(tx.get("date") or "").startswith(month_key):
             continue

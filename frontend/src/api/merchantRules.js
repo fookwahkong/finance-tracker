@@ -9,6 +9,9 @@ export const upsertMerchantRule = (data) =>
 export const deleteMerchantRule = (id) =>
   api.delete(`/api/merchant-rules/${id}`);
 
+export const clearMerchantRules = () =>
+  api.delete("/api/merchant-rules").then((r) => r.data);
+
 export const seedMerchantRules = () =>
   api.post("/api/merchant-rules/seed").then((r) => r.data);
 

@@ -21,8 +21,11 @@ export const getFxRate = (base, quote) =>
 export const getCategories = () =>
   api.get("/api/categories").then((r) => r.data);
 
-export const createCategory = (name) =>
-  api.post("/api/categories", { name }).then((r) => r.data);
+export const createCategory = (name, type = "expense") =>
+  api.post("/api/categories", { name, type }).then((r) => r.data);
+
+export const updateCategoryType = (id, type) =>
+  api.patch(`/api/categories/${id}`, { type }).then((r) => r.data);
 
 export const deleteCategory = (id) =>
   api.delete(`/api/categories/${id}`);

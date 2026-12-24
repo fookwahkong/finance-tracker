@@ -289,13 +289,21 @@ def reconcile_statement_rows(
 def seed_rules_from_history(
     transactions: list[dict],
     existing_rules: list[dict],
+    *,
+    min_occurrences: int = 2,
 ) -> list[dict]:
-    """Derive new merchant rules from historical categorized transactions (majority category)."""
+    """Derive new merchant rules from repeated historical transactions (majority category).
+
+    Requires at least `min_occurrences` (default 2) so one-off manual notes like
+    "Throw ball shop for prize" don't clutter Shop Memory, while still allowing
+    repeat bank transfers (e.g. YOU TECHNOLOGIES GROUP -> Transfer, SYFE -> Investment).
+    """
     existing_keys = {str(r.get("merchant_key") or "").strip().lower() for r in existing_rules}
     by_key: dict[str, list[dict]] = defaultdict(list)
 
     for tx in transactions:
-        if tx.get("tx_type") == "transfer":
+        # Skip synthetic internal transfers with generic label; keep bank-ingested Transfer/Investment merchants.
+        if tx.get("source") == "transfer":
             continue
         cat = str(tx.get("category") or "").strip()
         if cat.lower() in _SKIP_LEARN_CATEGORIES:
@@ -307,6 +315,8 @@ def seed_rules_from_history(
 
     seeded = []
     for key, rows in sorted(by_key.items()):
+        if len(rows) < min_occurrences:
+            continue
         # Sort newest first so tie-breaks prefer latest category & display name
         rows_sorted = sorted(rows, key=lambda r: str(r.get("date") or ""), reverse=True)
         cat_counts = Counter(str(r["category"]).strip() for r in rows_sorted)
@@ -333,6 +343,22 @@ def seed_rules_from_history(
             }
         )
     return seeded
+
+
+def count_merchant_occurrences(db, item: str) -> int:
+    """Count how many transactions in `db` share `item`'s normalized merchant key."""
+    key = normalize_merchant(item)
+    if not key:
+        return 0
+    try:
+        rows = db.table("transactions").select("id,item,source").execute().data or []
+    except Exception:
+        return 0
+    return sum(
+        1
+        for r in rows
+        if r.get("source") != "transfer" and normalize_merchant(r.get("item")) == key
+    )
 
 
 # ── DB Helpers (fail-open if db/012_merchant_rules.sql not yet applied) ───────

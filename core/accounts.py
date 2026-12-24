@@ -8,6 +8,19 @@ from core.money import round_money, sub_money, to_decimal
 
 ASSET_TYPES = frozenset({"cash", "investment", "asset"})
 LIABILITY_TYPES = frozenset({"credit_card", "loan"})
+TRANSFER_CATEGORIES = frozenset({"transfer", "investment"})
+
+
+def is_transfer_category(category: str | None) -> bool:
+    """True when `category` is a non-spending account/investment transfer."""
+    return str(category or "").strip().lower() in TRANSFER_CATEGORIES
+
+
+def is_transfer_tx(tx: dict) -> bool:
+    """True when a transaction is an account or investment transfer (excluded from spending)."""
+    if tx.get("tx_type") == "transfer":
+        return True
+    return is_transfer_category(tx.get("category"))
 
 
 def compute_account_balances(
@@ -108,7 +121,7 @@ def net_flow_map(transactions: list[dict]) -> dict[str, Decimal]:
     """Compute signed monthly net cash flow (`income - spending`) skipping transfers."""
     flows: dict[str, Decimal] = {}
     for tx in transactions:
-        if tx.get("tx_type") == "transfer":
+        if is_transfer_tx(tx):
             continue
         month = str(tx.get("date") or "")[:7]
         if len(month) != 7:
@@ -151,7 +164,7 @@ def reconcile_subscriptions(
     month_tx = [
         t
         for t in transactions
-        if str(t.get("date") or "").startswith(month) and t.get("tx_type") != "transfer"
+        if str(t.get("date") or "").startswith(month) and not is_transfer_tx(t)
     ]
 
     results = []

@@ -136,10 +136,12 @@ describe("claim-aware aggregation", () => {
     expect(june.amount).toBe(25);
   });
 
-  it("monthlyTotals excludes internal transfer transactions", () => {
+  it("monthlyTotals excludes internal transfers and Transfer/Investment categories", () => {
     const [row] = monthlyTotals([
       { date: "2026-06-01", amount: -100, category: "Food", tx_type: "standard" },
       { date: "2026-06-02", amount: -500, category: "Transfer", tx_type: "transfer" },
+      { date: "2026-06-03", amount: -250, category: "Transfer", tx_type: "standard" },
+      { date: "2026-06-04", amount: -1000, category: "Investment" },
     ], ["2026-06"]);
     expect(row.spending).toBe(100);
     expect(row.income).toBe(0);

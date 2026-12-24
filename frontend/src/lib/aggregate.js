@@ -1,5 +1,6 @@
 // @ts-check
 import { monthLabel } from "./format";
+import { isTransferTx } from "./categories";
 
 // Six "YYYY-MM" strings ending with the current month, oldest first.
 export function lastSixMonths(today = new Date()) {
@@ -26,11 +27,11 @@ export function applyAdjustmentsToMonth(month, category, adjustments = []) {
 }
 
 // Spending (positive) and income totals per month for the given month keys.
-// Internal transfers (`tx_type === "transfer"`) are excluded from spending/income.
+// Account & investment transfers are excluded from spending/income.
 export function monthlyTotals(transactions, months, adjustments = []) {
   const acc = Object.fromEntries(months.map((m) => [m, { spending: 0, income: 0 }]));
   for (const t of transactions) {
-    if (t.tx_type === "transfer") continue;
+    if (isTransferTx(t)) continue;
     const key = String(t.date || "").slice(0, 7);
     if (!acc[key]) continue;
     if (t.amount < 0) acc[key].spending += -t.amount;
@@ -58,7 +59,7 @@ function nextMonth(ym) {
 export function netFlowMap(transactions) {
   const map = {};
   for (const t of transactions) {
-    if (t.tx_type === "transfer") continue;
+    if (isTransferTx(t)) continue;
     const key = String(t.date || "").slice(0, 7);
     if (!key) continue;
     map[key] = (map[key] || 0) + Number(t.amount);
@@ -99,7 +100,7 @@ export function categoryMonthlySeries(transactions, year, category, adjustments 
   const months = monthsOfYear(year);
   const acc = Object.fromEntries(months.map((m) => [m, 0]));
   for (const t of transactions) {
-    if (t.tx_type === "transfer") continue;
+    if (isTransferTx(t)) continue;
     if (t.amount >= 0) continue;
     const key = String(t.date || "").slice(0, 7);
     if (!(key in acc)) continue;

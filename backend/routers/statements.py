@@ -115,8 +115,9 @@ def import_statement(req: ImportRequest, db: Client = Depends(get_db)):
             raise HTTPException(status_code=422, detail=str(exc))
         payload = validated.model_dump()
         payload["date"] = payload["date"].isoformat()
-        if payload.get("account_id") is None:
-            payload.pop("account_id", None)
+        for optional_key in ("account_id", "transfer_account_id", "tx_type"):
+            if payload.get(optional_key) is None:
+                payload.pop(optional_key, None)
         db.table("transactions").insert(payload).execute()
         learn_merchant_rule(
             db,

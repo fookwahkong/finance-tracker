@@ -4,6 +4,7 @@ import { parseStatement, importStatement, getCategories, getTransactions } from 
 import { getAccounts } from "../api/accounts";
 import { queryKeys } from "../api/queryKeys";
 import { roundCents, signed } from "../lib/format";
+import { TRANSFER_CATEGORIES } from "../lib/categories";
 
 const SOURCE_LABELS = {
   cash: "Cash", paynow: "PayNow", paylah: "PayLah", card: "Card", giro: "GIRO",
@@ -44,16 +45,19 @@ export default function Import() {
   const [done, setDone] = useState("");
   const fileRef = useRef(null);
 
-  const knownNames = useMemo(() => new Set(categories.map((c) => c.name)), [categories]);
+  const knownNames = useMemo(
+    () => new Set([...categories.map((c) => c.name), ...TRANSFER_CATEGORIES]),
+    [categories],
+  );
   const existingFingerprints = useMemo(
     () => new Set(existingTransactions.map(transactionFingerprint)),
     [existingTransactions]
   );
 
-  // Full dropdown list: existing categories plus any new ones the LLM proposed
-  // (or the user typed) across the parsed rows.
+  // Full dropdown list: existing categories, transfer types, plus any new ones
+  // the LLM proposed across the parsed rows.
   const categoryOptions = useMemo(() => {
-    const names = new Set(categories.map((c) => c.name));
+    const names = new Set([...categories.map((c) => c.name), ...TRANSFER_CATEGORIES]);
     rows.forEach((r) => { if (r.category) names.add(r.category); });
     return Array.from(names).sort((a, b) => a.localeCompare(b));
   }, [categories, rows]);
