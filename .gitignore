@@ -38,6 +38,7 @@ Thumbs.db
 npm-debug.log*
 docs/*
 !docs/architecture/
+!docs/widgets.md
 .worktrees/
 graphify-out/
 references/

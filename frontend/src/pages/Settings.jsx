@@ -1,12 +1,21 @@
-import { useState } from "react";
+import { useMemo, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   getCategories, createCategory, deleteCategory,
   getTransactions, getBudgets, getSubscriptions, getSavings, getNetWorth,
 } from "../api/client";
+import { getAccounts } from "../api/accounts";
 import { getClaims } from "../api/claims";
 import { getTravelGroups } from "../api/travel";
 import { getInvestTransactions } from "../api/investments";
+import { getApiTokens, createApiToken, revokeApiToken } from "../api/tokens";
+import {
+  getMerchantRules,
+  upsertMerchantRule,
+  deleteMerchantRule,
+  seedMerchantRules,
+  applyMerchantRule,
+} from "../api/merchantRules";
 import { queryKeys } from "../api/queryKeys";
 import { useAuth } from "../auth/AuthContext";
 import ConfirmDialog from "../components/ConfirmDialog";
@@ -20,6 +29,19 @@ function triggerDownload(blob, filename) {
   URL.revokeObjectURL(url);
 }
 
+function formatStamp(iso) {
+  if (!iso) return "Never";
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return iso;
+  return d.toLocaleDateString("en-SG", { year: "numeric", month: "short", day: "numeric" });
+}
+
+function tokenStatus(tok) {
+  if (tok.revoked_at) return "Revoked";
+  if (tok.expires_at && new Date(tok.expires_at).getTime() <= Date.now()) return "Expired";
+  return "Active";
+}
+
 export default function Settings() {
   const { signOut } = useAuth();
   const queryClient = useQueryClient();
@@ -27,6 +49,28 @@ export default function Settings() {
     queryKey: queryKeys.categories,
     queryFn: getCategories,
   });
+  const {
+    data: tokenWorkspace = { tokens: [], migrated: true },
+    isLoading: tokensLoading,
+  } = useQuery({
+    queryKey: queryKeys.apiTokens,
+    queryFn: getApiTokens,
+    retry: false,
+  });
+  const {
+    data: rulesWorkspace = { rules: [], migrated: true },
+    isLoading: rulesLoading,
+  } = useQuery({
+    queryKey: queryKeys.merchantRules,
+    queryFn: () => getMerchantRules().catch(() => ({ rules: [], migrated: true })),
+    retry: false,
+  });
+  const { data: accountWorkspace = { accounts: [] } } = useQuery({
+    queryKey: queryKeys.accounts,
+    queryFn: () => getAccounts().catch(() => ({ accounts: [] })),
+    retry: false,
+  });
+
   const [newName, setNewName] = useState("");
   const [error, setError] = useState("");
   const [saving, setSaving] = useState(false);
@@ -35,6 +79,46 @@ export default function Settings() {
   const [deleteError, setDeleteError] = useState("");
   const [exporting, setExporting] = useState(false);
   const [exportStatus, setExportStatus] = useState("");
+
+  // API token state
+  const [tokenName, setTokenName] = useState("");
+  const [expiresInDays, setExpiresInDays] = useState("");
+  const [selectedScopes, setSelectedScopes] = useState({
+    "widget:read": true,
+    "transactions:write": false,
+  });
+  const [tokenBusy, setTokenBusy] = useState(false);
+  const [tokenError, setTokenError] = useState("");
+  const [createdToken, setCreatedToken] = useState(null);
+  const [copiedMsg, setCopiedMsg] = useState("");
+  const [pendingRevoke, setPendingRevoke] = useState(null);
+  const [revoking, setRevoking] = useState(false);
+  const [revokeError, setRevokeError] = useState("");
+
+  // Merchant memory state
+  const [ruleForm, setRuleForm] = useState({
+    merchant_key: "",
+    match_type: "exact",
+    display_name: "",
+    category: "",
+    default_account_id: "",
+  });
+  const [ruleBusy, setRuleBusy] = useState(false);
+  const [ruleStatus, setRuleStatus] = useState("");
+  const [ruleError, setRuleError] = useState("");
+  const [renameOnApply, setRenameOnApply] = useState(false);
+
+  const tokens = tokenWorkspace?.tokens || [];
+  const tokensMigrated = tokenWorkspace?.migrated !== false;
+  const rules = rulesWorkspace?.rules || [];
+  const rulesMigrated = rulesWorkspace?.migrated !== false;
+  const accounts = accountWorkspace?.accounts || [];
+  const accountById = useMemo(
+    () => Object.fromEntries(accounts.map((a) => [a.id, a])),
+    [accounts],
+  );
+  const widgetUrl = `${window.location.origin}/api/widget/summary`;
+  const quickIngestUrl = `${window.location.origin}/api/ingest/quick`;
 
   async function handleAdd(e) {
     e.preventDefault();
@@ -64,6 +148,144 @@ export default function Settings() {
       setDeleteError(err?.response?.data?.detail || "Failed to delete category.");
     } finally {
       setDeleting(false);
+    }
+  }
+
+  async function handleCreateToken(e) {
+    e.preventDefault();
+    if (!tokenName.trim()) return;
+    const scopes = Object.entries(selectedScopes)
+      .filter(([, checked]) => checked)
+      .map(([scope]) => scope);
+    if (scopes.length === 0) {
+      setTokenError("Select at least one permission scope.");
+      return;
+    }
+    setTokenBusy(true);
+    setTokenError("");
+    setCopiedMsg("");
+    try {
+      const payload = {
+        name: tokenName.trim(),
+        scopes,
+      };
+      if (expiresInDays) {
+        payload.expires_in_days = Number(expiresInDays);
+      }
+      const created = await createApiToken(payload);
+      setCreatedToken(created);
+      setTokenName("");
+      setExpiresInDays("");
+      queryClient.invalidateQueries({ queryKey: queryKeys.apiTokens });
+    } catch (err) {
+      setTokenError(err?.response?.data?.detail || "Failed to create API token.");
+    } finally {
+      setTokenBusy(false);
+    }
+  }
+
+  async function confirmRevokeToken() {
+    if (!pendingRevoke) return;
+    setRevoking(true);
+    setRevokeError("");
+    try {
+      await revokeApiToken(pendingRevoke.id);
+      setPendingRevoke(null);
+      queryClient.invalidateQueries({ queryKey: queryKeys.apiTokens });
+    } catch (err) {
+      setRevokeError(err?.response?.data?.detail || "Failed to revoke API token.");
+    } finally {
+      setRevoking(false);
+    }
+  }
+
+  async function handleSaveRule(e) {
+    e.preventDefault();
+    if (!ruleForm.merchant_key.trim() || !ruleForm.category) return;
+    setRuleBusy(true);
+    setRuleError("");
+    setRuleStatus("");
+    try {
+      await upsertMerchantRule({
+        merchant_key: ruleForm.merchant_key.trim(),
+        match_type: ruleForm.match_type,
+        display_name: ruleForm.display_name.trim() || null,
+        category: ruleForm.category,
+        default_account_id: ruleForm.default_account_id || null,
+      });
+      setRuleForm({
+        merchant_key: "",
+        match_type: "exact",
+        display_name: "",
+        category: "",
+        default_account_id: "",
+      });
+      setRuleStatus("Merchant rule saved.");
+      queryClient.invalidateQueries({ queryKey: queryKeys.merchantRules });
+    } catch (err) {
+      setRuleError(err?.response?.data?.detail || "Failed to save merchant rule.");
+    } finally {
+      setRuleBusy(false);
+    }
+  }
+
+  async function handleSeedRules() {
+    setRuleBusy(true);
+    setRuleError("");
+    setRuleStatus("");
+    try {
+      const res = await seedMerchantRules();
+      setRuleStatus(
+        res.created > 0
+          ? `Learned ${res.created} shop rule${res.created === 1 ? "" : "s"} from your history.`
+          : "No new shop rules to learn — you're already up to date."
+      );
+      queryClient.invalidateQueries({ queryKey: queryKeys.merchantRules });
+    } catch (err) {
+      setRuleError(err?.response?.data?.detail || "Unable to learn rules from history.");
+    } finally {
+      setRuleBusy(false);
+    }
+  }
+
+  async function handleApplyRule(rule) {
+    setRuleBusy(true);
+    setRuleError("");
+    setRuleStatus("");
+    try {
+      const res = await applyMerchantRule(rule.id, { rename_items: renameOnApply });
+      setRuleStatus(
+        `Applied “${rule.display_name || rule.merchant_key}” to ${res.updated} past transaction${res.updated === 1 ? "" : "s"}.`
+      );
+      queryClient.invalidateQueries({ queryKey: ["transactions"] });
+      queryClient.invalidateQueries({ queryKey: queryKeys.accounts });
+    } catch (err) {
+      setRuleError(err?.response?.data?.detail || "Unable to apply rule.");
+    } finally {
+      setRuleBusy(false);
+    }
+  }
+
+  async function handleDeleteRule(rule) {
+    setRuleBusy(true);
+    setRuleError("");
+    setRuleStatus("");
+    try {
+      await deleteMerchantRule(rule.id);
+      queryClient.invalidateQueries({ queryKey: queryKeys.merchantRules });
+    } catch (err) {
+      setRuleError(err?.response?.data?.detail || "Unable to delete rule.");
+    } finally {
+      setRuleBusy(false);
+    }
+  }
+
+  async function copyText(text, label) {
+    try {
+      await navigator.clipboard.writeText(text);
+      setCopiedMsg(`${label} copied.`);
+    } catch {
+      setCopiedMsg("Copy failed — select and copy manually.");
     }
   }
 
@@ -134,7 +356,7 @@ export default function Settings() {
 
   return (
     <>
-      <section className="card" style={{ maxWidth: 560 }}>
+      <section className="card" style={{ maxWidth: 640 }}>
         <div className="card-head"><div className="card-title">Account &amp; Data Export</div></div>
         <p style={{ margin: "0 0 14px", fontSize: 13.5, color: "var(--muted)" }}>
           Download a portable copy of your records anytime, or sign out of this device.
@@ -153,7 +375,298 @@ export default function Settings() {
         </div>
       </section>
 
-      <section className="card" style={{ maxWidth: 560 }}>
+      <section className="card" style={{ maxWidth: 640 }}>
+        <div className="card-head"><div className="card-title">Phone Widgets &amp; Shortcut API Tokens</div></div>
+        <p style={{ margin: "0 0 14px", fontSize: 13.5, color: "var(--muted)" }}>
+          Create revocable scoped tokens for iOS/Android widgets (<code>widget:read</code>) or Apple Pay / quick-log shortcuts (<code>transactions:write</code>).
+        </p>
+
+        {!tokensMigrated && (
+          <div className="form-error" role="status" style={{ background: "var(--amber-soft)", color: "var(--amber)" }}>
+            Run <code>db/011_api_tokens.sql</code> in Supabase SQL Editor to enable revocable API tokens.
+          </div>
+        )}
+
+        {createdToken && (
+          <div className="form-ok" role="status" style={{ marginBottom: 14 }}>
+            <div style={{ fontWeight: 600, marginBottom: 4 }}>
+              Token created for “{createdToken.name}” — copy it now, it won’t be shown again:
+            </div>
+            <code style={{ display: "block", wordBreak: "break-all", margin: "6px 0", fontSize: 12.5 }}>
+              {createdToken.token}
+            </code>
+            <div style={{ display: "flex", gap: 8, flexWrap: "wrap", marginTop: 8 }}>
+              <button
+                type="button"
+                className="btn btn-primary btn-sm"
+                onClick={() => copyText(createdToken.token, "Token")}
+              >
+                Copy token
+              </button>
+              <button
+                type="button"
+                className="btn btn-outline btn-sm"
+                onClick={() => copyText(`curl -H "Authorization: Bearer ${createdToken.token}" "${widgetUrl}"`, "curl command")}
+              >
+                Copy curl test
+              </button>
+              <button
+                type="button"
+                className="btn btn-ghost btn-sm"
+                onClick={() => { setCreatedToken(null); setCopiedMsg(""); }}
+              >
+                Dismiss
+              </button>
+            </div>
+            {copiedMsg && <div style={{ marginTop: 6, fontSize: 12 }}>{copiedMsg}</div>}
+          </div>
+        )}
+
+        <form onSubmit={handleCreateToken} style={{ display: "flex", flexDirection: "column", gap: 10, marginBottom: 16 }}>
+          <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
+            <input
+              className="input"
+              type="text"
+              placeholder="Token name (e.g. iPhone Widget, Apple Pay)…"
+              value={tokenName}
+              onChange={(e) => { setTokenName(e.target.value); setTokenError(""); }}
+              aria-label="API token name"
+              style={{ flex: "1 1 200px" }}
+            />
+            <select
+              className="select"
+              aria-label="Token expiry"
+              value={expiresInDays}
+              onChange={(e) => setExpiresInDays(e.target.value)}
+              style={{ width: "auto" }}
+            >
+              <option value="">Never expires</option>
+              <option value="30">30 days</option>
+              <option value="90">90 days</option>
+              <option value="365">1 year</option>
+            </select>
+            <button type="submit" className="btn btn-primary" disabled={tokenBusy || !tokenName.trim()}>
+              {tokenBusy ? "Creating…" : "Create token"}
+            </button>
+          </div>
+          <div style={{ display: "flex", gap: 16, flexWrap: "wrap", fontSize: 13 }}>
+            <label style={{ display: "inline-flex", alignItems: "center", gap: 6, cursor: "pointer" }}>
+              <input
+                type="checkbox"
+                checked={selectedScopes["widget:read"]}
+                onChange={(e) => setSelectedScopes((s) => ({ ...s, "widget:read": e.target.checked }))}
+              />
+              <code>widget:read</code> <span style={{ color: "var(--muted)" }}>(Phone widgets)</span>
+            </label>
+            <label style={{ display: "inline-flex", alignItems: "center", gap: 6, cursor: "pointer" }}>
+              <input
+                type="checkbox"
+                checked={selectedScopes["transactions:write"]}
+                onChange={(e) => setSelectedScopes((s) => ({ ...s, "transactions:write": e.target.checked }))}
+              />
+              <code>transactions:write</code> <span style={{ color: "var(--muted)" }}>(Apple Pay / Shortcuts quick-log)</span>
+            </label>
+          </div>
+        </form>
+        {tokenError && <p className="field-error" role="alert" style={{ marginTop: -8, marginBottom: 12 }}>{tokenError}</p>}
+
+        {tokensLoading ? (
+          <div className="skeleton-stack" aria-busy="true" aria-label="Loading API tokens">
+            <div className="skeleton skeleton-line" style={{ height: 34 }} />
+          </div>
+        ) : tokens.length === 0 ? (
+          <div className="empty">No API tokens yet. Create one above for your phone widget or shortcuts.</div>
+        ) : (
+          tokens.map((tok) => {
+            const status = tokenStatus(tok);
+            const active = status === "Active";
+            return (
+              <div className="row" key={tok.id} style={{ alignItems: "center", gap: 10 }}>
+                <div style={{ minWidth: 0, flex: 1 }}>
+                  <div className="row-name">
+                    {tok.name}{" "}
+                    <span className="chip" style={{ fontSize: 11, marginLeft: 4 }}>
+                      {status}
+                    </span>
+                  </div>
+                  <div className="row-sub">
+                    <code>{tok.token_prefix}…</code> · {(tok.scopes || []).join(", ")} · Last used: {formatStamp(tok.last_used_at)}
+                    {tok.expires_at ? ` · Expires ${formatStamp(tok.expires_at)}` : ""}
+                  </div>
+                </div>
+                {active && (
+                  <button
+                    type="button"
+                    className="btn btn-danger btn-sm"
+                    onClick={() => { setRevokeError(""); setPendingRevoke(tok); }}
+                    aria-label={`Revoke ${tok.name}`}
+                  >
+                    Revoke
+                  </button>
+                )}
+              </div>
+            );
+          })
+        )}
+
+        <details style={{ marginTop: 14, fontSize: 12.5, color: "var(--muted)" }}>
+          <summary style={{ cursor: "pointer", fontWeight: 600 }}>Quick iOS &amp; Android setup</summary>
+          <div style={{ marginTop: 8, lineHeight: 1.6 }}>
+            Widget endpoint: <code>GET {widgetUrl}</code><br />
+            Quick-log endpoint: <code>POST {quickIngestUrl}</code> (send <code>{"{\"merchant\":\"FairPrice\",\"amount\":12.5}"}</code> or <code>{"{\"text\":\"kopi 3.50\"}"}</code>)<br />
+            Header: <code>Authorization: Bearer ft_...</code><br />
+            Full iOS Scriptable, Apple Pay Automation, and Android KWGT / HTTP Shortcuts recipes live in <code>docs/widgets.md</code>.
+          </div>
+        </details>
+      </section>
+
+      <section className="card" style={{ maxWidth: 640 }}>
+        <div className="card-head" style={{ flexWrap: "wrap", gap: 8 }}>
+          <div className="card-title">Shop Memory (Auto-Categorization)</div>
+          <button
+            type="button"
+            className="btn btn-outline btn-sm"
+            style={{ marginLeft: "auto" }}
+            onClick={handleSeedRules}
+            disabled={ruleBusy || !rulesMigrated}
+          >
+            Learn from my history
+          </button>
+        </div>
+        <p style={{ margin: "0 0 14px", fontSize: 13.5, color: "var(--muted)" }}>
+          Remembered automatically whenever you categorize or edit a transaction, and applied before AI across Gmail alerts, Apple Pay shortcuts, Telegram, and statements.
+        </p>
+
+        {!rulesMigrated && (
+          <div className="form-error" role="status" style={{ background: "var(--amber-soft)", color: "var(--amber)" }}>
+            Run <code>db/012_merchant_rules.sql</code> in Supabase SQL Editor to enable shop preference memory.
+          </div>
+        )}
+        {ruleStatus && <div className="form-ok" role="status" style={{ marginBottom: 12 }}>{ruleStatus}</div>}
+        {ruleError && <div className="form-error" role="alert" style={{ marginBottom: 12 }}>{ruleError}</div>}
+
+        <form onSubmit={handleSaveRule} style={{ display: "flex", gap: 8, flexWrap: "wrap", marginBottom: 14 }}>
+          <input
+            className="input"
+            type="text"
+            placeholder="Shop / keyword (e.g. fairprice)…"
+            aria-label="Merchant pattern"
+            value={ruleForm.merchant_key}
+            onChange={(e) => setRuleForm((f) => ({ ...f, merchant_key: e.target.value }))}
+            style={{ flex: "1 1 160px" }}
+          />
+          <select
+            className="select"
+            aria-label="Match type"
+            value={ruleForm.match_type}
+            onChange={(e) => setRuleForm((f) => ({ ...f, match_type: e.target.value }))}
+            style={{ width: "auto" }}
+          >
+            <option value="exact">Exact</option>
+            <option value="contains">Contains</option>
+          </select>
+          <input
+            className="input"
+            type="text"
+            placeholder="Clean name (optional)"
+            aria-label="Clean display name"
+            value={ruleForm.display_name}
+            onChange={(e) => setRuleForm((f) => ({ ...f, display_name: e.target.value }))}
+            style={{ flex: "1 1 140px" }}
+          />
+          <select
+            className="select"
+            aria-label="Rule category"
+            value={ruleForm.category}
+            onChange={(e) => setRuleForm((f) => ({ ...f, category: e.target.value }))}
+            style={{ width: "auto", minWidth: 130 }}
+            required
+          >
+            <option value="">Category…</option>
+            {categories.map((c) => <option key={c.id} value={c.name}>{c.name}</option>)}
+          </select>
+          {accounts.length > 0 && (
+            <select
+              className="select"
+              aria-label="Rule default account"
+              value={ruleForm.default_account_id}
+              onChange={(e) => setRuleForm((f) => ({ ...f, default_account_id: e.target.value }))}
+              style={{ width: "auto" }}
+            >
+              <option value="">Account: any</option>
+              {accounts.map((a) => <option key={a.id} value={a.id}>{a.name}</option>)}
+            </select>
+          )}
+          <button
+            type="submit"
+            className="btn btn-primary btn-sm"
+            disabled={ruleBusy || !ruleForm.merchant_key.trim() || !ruleForm.category}
+          >
+            Save rule
+          </button>
+        </form>
+
+        {rules.length > 0 && (
+          <label style={{ display: "inline-flex", alignItems: "center", gap: 6, fontSize: 12.5, color: "var(--muted)", marginBottom: 10, cursor: "pointer" }}>
+            <input
+              type="checkbox"
+              checked={renameOnApply}
+              onChange={(e) => setRenameOnApply(e.target.checked)}
+            />
+            Also rename past items when clicking “Apply to past”
+          </label>
+        )}
+
+        {rulesLoading ? (
+          <div className="skeleton-stack" aria-busy="true" aria-label="Loading merchant rules">
+            <div className="skeleton skeleton-line" style={{ height: 34 }} />
+          </div>
+        ) : rules.length === 0 ? (
+          <div className="empty">
+            No shop rules yet. Edit any transaction’s category or click “Learn from my history” above.
+          </div>
+        ) : (
+          rules.map((rule) => (
+            <div className="row" key={rule.id} style={{ alignItems: "center", gap: 8 }}>
+              <div style={{ minWidth: 0, flex: 1 }}>
+                <div className="row-name">
+                  {rule.display_name || rule.merchant_key}{" "}
+                  <span className="chip" style={{ fontSize: 11, marginLeft: 4 }}>{rule.category}</span>
+                  {rule.match_type === "contains" && (
+                    <span className="chip" style={{ fontSize: 11, marginLeft: 4 }}>contains</span>
+                  )}
+                </div>
+                <div className="row-sub">
+                  Key: <code>{rule.merchant_key}</code>
+                  {rule.default_account_id && accountById[rule.default_account_id]
+                    ? ` · Account: ${accountById[rule.default_account_id].name}`
+                    : ""}
+                  {rule.hit_count ? ` · Seen ${rule.hit_count}×` : ""}
+                </div>
+              </div>
+              <button
+                type="button"
+                className="btn btn-outline btn-sm"
+                onClick={() => handleApplyRule(rule)}
+                disabled={ruleBusy}
+              >
+                Apply to past
+              </button>
+              <button
+                type="button"
+                className="btn btn-danger btn-sm"
+                onClick={() => handleDeleteRule(rule)}
+                disabled={ruleBusy}
+                aria-label={`Delete rule ${rule.merchant_key}`}
+              >
+                Delete
+              </button>
+            </div>
+          ))
+        )}
+      </section>
+
+      <section className="card" style={{ maxWidth: 640 }}>
         <div className="card-head"><div className="card-title">Categories</div></div>
 
         <form onSubmit={handleAdd} style={{ display: "flex", gap: 10, marginBottom: 20 }}>
@@ -207,6 +720,17 @@ export default function Settings() {
         error={deleteError}
         onConfirm={confirmDelete}
         onCancel={() => { setPendingDelete(null); setDeleteError(""); }}
+      />
+
+      <ConfirmDialog
+        open={pendingRevoke !== null}
+        title={`Revoke "${pendingRevoke?.name}"?`}
+        body="Any phone widget or shortcut using this token will immediately lose access."
+        confirmLabel="Revoke"
+        busy={revoking}
+        error={revokeError}
+        onConfirm={confirmRevokeToken}
+        onCancel={() => { setPendingRevoke(null); setRevokeError(""); }}
       />
     </>
   );

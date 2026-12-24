@@ -128,3 +128,25 @@ def enforce_ai_limit(
             status_code=429,
             detail="Demo AI limit reached (5/day). Try again tomorrow.",
         )
+
+
+def require_api_token(required_scope: str, *, rate_limit_per_min: int = 60):
+    """FastAPI dependency validating a revocable `ft_...` Bearer token and scope."""
+    import core.db as core_db
+    import core.tokens as core_tokens
+
+    def _dependency(token: str = Depends(bearer_token)) -> dict:
+        token_info = core_tokens.verify_api_token(core_db.service_client, token, required_scope)
+        if token_info is None:
+            raise HTTPException(
+                status_code=401,
+                detail="Invalid, revoked, expired, or insufficient-scope API token.",
+            )
+        check_rate_limit(
+            f"api_token:{token_info['id']}",
+            limit=rate_limit_per_min,
+            window_seconds=60,
+        )
+        return token_info
+
+    return _dependency

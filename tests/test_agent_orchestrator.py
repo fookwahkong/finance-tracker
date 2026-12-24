@@ -153,3 +153,38 @@ def test_rate_limit_error_returns_friendly_message(monkeypatch):
 
     assert "tomorrow" in result["reply"]
     assert result["history"] == original_history
+
+
+def test_max_tool_iterations_is_8():
+    assert MAX_TOOL_ITERATIONS == 8
+
+
+def test_investment_tool_appends_not_financial_advice_once(monkeypatch):
+    client = MagicMock()
+    client.messages.create.side_effect = [
+        tool_use_response("t1", "analyze_stock", {"symbol": "AAPL"}),
+        text_response("AAPL trades at 30x P/E."),
+    ]
+    monkeypatch.setattr("core.agent.orchestrator._client", client)
+    monkeypatch.setitem(
+        TOOLS,
+        "analyze_stock",
+        {"description": "x", "input_schema": {}, "run": MagicMock(return_value={})},
+    )
+
+    result = run_agent_turn(db=None, message="Should I buy AAPL?", history=[])
+    assert "not financial advice" in result["reply"].lower()
+
+
+def test_unknown_tool_returns_error_payload_instead_of_crashing(monkeypatch):
+    client = MagicMock()
+    client.messages.create.side_effect = [
+        tool_use_response("t1", "nonexistent_tool", {}),
+        text_response("Sorry, I couldn't look that up."),
+    ]
+    monkeypatch.setattr("core.agent.orchestrator._client", client)
+
+    result = run_agent_turn(db=None, message="test", history=[])
+    assert result["reply"] == "Sorry, I couldn't look that up."
+    tool_result_msg = result["history"][2]
+    assert "Unknown tool" in tool_result_msg["content"][0]["content"]

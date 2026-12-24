@@ -4,9 +4,12 @@ import {
   createTransaction, updateTransaction, deleteTransaction, getFxRate,
 } from "../../api/client";
 import { createClaim, linkCredit, settleClaim, reopenClaim, deleteClaim } from "../../api/claims";
+import { getAccounts } from "../../api/accounts";
+import { getMerchantRules, applyMerchantRule } from "../../api/merchantRules";
 import { money, signed, sgd, signedForeign, currentMonth, colorFor, donutGradient } from "../../lib/format";
 import { emojiFor } from "../../lib/categories";
 import { monthPeriod, yearsInData } from "../../lib/aggregate";
+import { matchMerchantRule } from "../../lib/merchants";
 import { applyClaimAdjustments, receivedTotal, variance, allocatedByCredit, claimCreatePayload, linksForClaims, participantBalance, participantsForClaim } from "../../lib/claims";
 import ClaimSplitDialog from "./ClaimSplitDialog";
 import ClaimRepaymentDialog from "./ClaimRepaymentDialog";
@@ -36,6 +39,7 @@ const EMPTY_FORM = {
   category: "",
   source: "cash",
   currency: "SGD",
+  account_id: "",
 };
 
 // Renders one period's spending: the category breakdowns, the donut, and the
@@ -66,6 +70,26 @@ export default function Overview({
   const activePeriod = useMemo(() => period || monthPeriod(currentMonth()), [period]);
   const formDate = () => defaultDate || new Date().toISOString().slice(0, 10);
 
+  const [merchantRules, setMerchantRules] = useState([]);
+  const [accounts, setAccounts] = useState([]);
+  const accountById = useMemo(
+    () => Object.fromEntries(accounts.map((a) => [a.id, a])),
+    [accounts],
+  );
+
+  function refreshRules() {
+    getMerchantRules()
+      .then((res) => setMerchantRules(res?.rules || []))
+      .catch(() => {});
+  }
+
+  useEffect(() => {
+    refreshRules();
+    getAccounts()
+      .then((res) => setAccounts(res?.accounts || []))
+      .catch(() => {});
+  }, []);
+
   const [catFilter, setCatFilter] = useState("all");
   const [searchQuery, setSearchQuery] = useState("");
   const [form, setForm] = useState(() => ({ ...EMPTY_FORM, date: formDate() }));
@@ -88,6 +112,29 @@ export default function Overview({
   const [confirmBusy, setConfirmBusy] = useState(false);
   const [confirmError, setConfirmError] = useState("");
   const [undoToast, setUndoToast] = useState(null);
+  const [applyToast, setApplyToast] = useState(null);
+  const [applyingBulk, setApplyingBulk] = useState(false);
+
+  // Compact Quick-Add bar state (expense by default, zero-latency merchant autocomplete)
+  const [quick, setQuick] = useState(() => ({
+    isIncome: false,
+    item: "",
+    amount: "",
+    category: "",
+    account_id: "",
+    date: formDate(),
+    catTouched: false,
+    acctTouched: false,
+    matchedRule: null,
+  }));
+  const [quickSaving, setQuickSaving] = useState(false);
+  const [quickError, setQuickError] = useState("");
+  const quickItemRef = useRef(null);
+
+  // Inline click-to-edit state: `{ txId, field, value }`
+  const [inlineEdit, setInlineEdit] = useState(null);
+  const [inlineSavingId, setInlineSavingId] = useState(null);
+
   const txDialogRef = useRef(null);
   const txDateRef = useRef(null);
 
@@ -254,10 +301,131 @@ export default function Overview({
       category: t.category || "",
       source: t.source || "cash",
       currency,
+      account_id: t.account_id || "",
     });
     setEditingId(t.id);
     setSubmitError("");
     setAdding(true);
+  }
+
+  function maybeShowApplyToast(saved) {
+    if (saved?.learned_rule && Number(saved.similar_count || 0) > 0) {
+      setApplyToast({
+        rule: saved.learned_rule,
+        count: saved.similar_count,
+      });
+    }
+  }
+
+  async function runApplySimilar(renameItems = false) {
+    if (!applyToast?.rule || applyingBulk) return;
+    setApplyingBulk(true);
+    try {
+      const res = await applyMerchantRule(applyToast.rule.id, { rename_items: renameItems });
+      setApplyToast(null);
+      onChanged?.();
+      refreshRules();
+      setUndoToast({
+        message: `Updated ${res.updated} past transaction${res.updated === 1 ? "" : "s"} to ${applyToast.rule.category}.`,
+        snapshot: null,
+      });
+    } catch {
+      setApplyToast(null);
+      setUndoToast({ message: "Could not apply rule to past transactions.", snapshot: null });
+    } finally {
+      setApplyingBulk(false);
+    }
+  }
+
+  function handleQuickItemChange(value) {
+    const matched = matchMerchantRule(value, merchantRules);
+    setQuick((prev) => ({
+      ...prev,
+      item: value,
+      matchedRule: matched,
+      category: !prev.catTouched && matched?.category ? matched.category : prev.category,
+      account_id: !prev.acctTouched && matched?.default_account_id ? matched.default_account_id : prev.account_id,
+    }));
+    setQuickError("");
+  }
+
+  async function handleQuickSubmit(e) {
+    e.preventDefault();
+    const item = quick.item.trim();
+    const rawAmt = Number(quick.amount);
+    if (!item || !rawAmt || Number.isNaN(rawAmt)) {
+      setQuickError("Enter an item and non-zero amount.");
+      return;
+    }
+    const signedAmt = quick.isIncome ? Math.abs(rawAmt) : -Math.abs(rawAmt);
+    setQuickSaving(true);
+    setQuickError("");
+    try {
+      const payload = {
+        date: quick.date || formDate(),
+        item,
+        amount: signedAmt,
+        category: quick.category || null,
+        source: "card",
+        currency: "SGD",
+        ...(quick.account_id ? { account_id: quick.account_id } : {}),
+      };
+      const saved = await createTransaction(payload);
+      setQuick((prev) => ({
+        ...prev,
+        item: "",
+        amount: "",
+        category: "",
+        account_id: "",
+        catTouched: false,
+        acctTouched: false,
+        matchedRule: null,
+      }));
+      onChanged?.();
+      refreshRules();
+      maybeShowApplyToast(saved);
+      quickItemRef.current?.focus();
+    } catch (err) {
+      const detail = err?.response?.data?.detail;
+      setQuickError(typeof detail === "string" ? detail : "Unable to add transaction.");
+    } finally {
+      setQuickSaving(false);
+    }
+  }
+
+  async function commitInlineEdit(tx, field, rawValue) {
+    setInlineEdit(null);
+    let patch = null;
+    if (field === "category") {
+      const next = rawValue || null;
+      if ((tx.category || null) === next) return;
+      patch = { category: next };
+    } else if (field === "account_id") {
+      const next = rawValue || null;
+      if ((tx.account_id || null) === next) return;
+      patch = { account_id: next };
+    } else if (field === "item") {
+      const next = String(rawValue || "").trim();
+      if (!next || next === tx.item) return;
+      patch = { item: next };
+    } else if (field === "amount") {
+      const next = Number(rawValue);
+      if (Number.isNaN(next) || next === 0 || next === Number(tx.amount)) return;
+      patch = { amount: next };
+    }
+    if (!patch) return;
+
+    setInlineSavingId(tx.id);
+    try {
+      const saved = await updateTransaction(tx.id, patch);
+      onChanged?.();
+      refreshRules();
+      maybeShowApplyToast(saved);
+    } catch {
+      setUndoToast({ message: "Unable to save inline edit.", snapshot: null });
+    } finally {
+      setInlineSavingId(null);
+    }
   }
 
   async function handleSubmit(e) {
@@ -271,17 +439,18 @@ export default function Overview({
         category: form.category || null,
         source: form.source || null,
         currency: form.currency,
+        account_id: form.account_id || null,
         ...(form.currency === "CNY"
           ? { foreign_amount: Number(form.amount) }
           : { amount: Number(form.amount) }),
       };
-      if (editingId !== null) {
-        await updateTransaction(editingId, payload);
-      } else {
-        await createTransaction(payload);
-      }
+      const saved = editingId !== null
+        ? await updateTransaction(editingId, payload)
+        : await createTransaction(payload);
       resetForm();
       onChanged();
+      refreshRules();
+      maybeShowApplyToast(saved);
     } catch (err) {
       const detail = err?.response?.data?.detail;
       setSubmitError(typeof detail === "string" ? detail : "Unable to save transaction. Check the API connection and try again.");
@@ -498,6 +667,94 @@ export default function Overview({
         </div>
       </div>
 
+      {/* Compact Quick-Add bar (expense by default, zero-latency merchant autocomplete) */}
+      <form className="card quick-add-bar" onSubmit={handleQuickSubmit} aria-label="Quick add transaction">
+        <button
+          type="button"
+          className={`btn btn-sm ${quick.isIncome ? "btn-primary" : "btn-outline"}`}
+          onClick={() => setQuick((prev) => ({ ...prev, isIncome: !prev.isIncome }))}
+          aria-label={quick.isIncome ? "Switch to expense" : "Switch to income"}
+          title={quick.isIncome ? "Income (+)" : "Expense (−)"}
+          style={{ minWidth: 36 }}
+        >
+          {quick.isIncome ? "+" : "−"}
+        </button>
+        <input
+          ref={quickItemRef}
+          className="input"
+          type="text"
+          list="merchant-memory-suggestions"
+          placeholder="Quick add shop or item (e.g. Kopi, FairPrice)…"
+          aria-label="Quick add item"
+          value={quick.item}
+          onChange={(e) => handleQuickItemChange(e.target.value)}
+          disabled={quickSaving}
+          style={{ flex: "2 1 180px" }}
+        />
+        <datalist id="merchant-memory-suggestions">
+          {merchantRules.map((r) => (
+            <option key={r.id || r.merchant_key} value={r.display_name || r.merchant_key} />
+          ))}
+        </datalist>
+        <input
+          className="input tnum"
+          type="number"
+          step="0.01"
+          min="0.01"
+          placeholder="S$ 0.00"
+          aria-label="Quick add amount"
+          value={quick.amount}
+          onChange={(e) => { setQuick((prev) => ({ ...prev, amount: e.target.value })); setQuickError(""); }}
+          disabled={quickSaving}
+          style={{ width: 105 }}
+        />
+        <select
+          className="select"
+          aria-label="Quick add category"
+          value={quick.category}
+          onChange={(e) => setQuick((prev) => ({ ...prev, category: e.target.value, catTouched: true }))}
+          disabled={quickSaving}
+          style={{ width: "auto", minWidth: 125 }}
+        >
+          <option value="">{quick.matchedRule ? `Auto: ${quick.matchedRule.category}` : "Category…"}</option>
+          {categories.map((c) => <option key={c.id} value={c.name}>{c.name}</option>)}
+        </select>
+        {accounts.length > 0 && (
+          <select
+            className="select"
+            aria-label="Quick add account"
+            value={quick.account_id}
+            onChange={(e) => setQuick((prev) => ({ ...prev, account_id: e.target.value, acctTouched: true }))}
+            disabled={quickSaving}
+            style={{ width: "auto", minWidth: 125 }}
+          >
+            <option value="">Account…</option>
+            {accounts.map((a) => <option key={a.id} value={a.id}>{a.name}</option>)}
+          </select>
+        )}
+        <input
+          className="input"
+          type="date"
+          aria-label="Quick add date"
+          value={quick.date}
+          onChange={(e) => setQuick((prev) => ({ ...prev, date: e.target.value }))}
+          disabled={quickSaving}
+          style={{ width: "auto" }}
+        />
+        <button
+          type="submit"
+          className="btn btn-primary btn-sm"
+          disabled={quickSaving || !quick.item.trim() || !quick.amount}
+        >
+          {quickSaving ? "Adding…" : "Add"}
+        </button>
+        {quickError && (
+          <div className="field-error" role="alert" style={{ flexBasis: "100%", margin: 0 }}>
+            {quickError}
+          </div>
+        )}
+      </form>
+
       {adding && createPortal(
         <div className="modal-backdrop" role="presentation" onMouseDown={closeTransactionModal}>
           <div ref={txDialogRef} className="modal-panel" role="dialog" aria-modal="true" aria-labelledby="transaction-modal-title" onMouseDown={(e) => e.stopPropagation()}>
@@ -553,6 +810,15 @@ export default function Overview({
                     {METHODS.map((m) => <option key={m.value} value={m.value}>{m.label}</option>)}
                   </select>
                 </div>
+                {accounts.length > 0 && (
+                  <div className="field">
+                    <label className="field-label" htmlFor="tx-account">Account</label>
+                    <select id="tx-account" className="select" value={form.account_id} onChange={(e) => setForm({ ...form, account_id: e.target.value })}>
+                      <option value="">None</option>
+                      {accounts.map((a) => <option key={a.id} value={a.id}>{a.name}</option>)}
+                    </select>
+                  </div>
+                )}
               </div>
               <div className="modal-actions">
                 <button type="button" className="btn btn-outline" onClick={closeTransactionModal} disabled={saving}>Cancel</button>
@@ -689,14 +955,83 @@ export default function Overview({
                     const settled = claim?.status === "settled";
                     return (
                       <div key={t.id}>
-                        <div className="row">
+                        <div className="row" style={inlineSavingId === t.id ? { opacity: 0.65 } : undefined}>
                           <div className="row-ico" style={{ background: income ? "var(--green-soft)" : "var(--teal-soft)" }} aria-hidden="true">
                             {emojiFor(t.category)}
                           </div>
                           <div style={{ minWidth: 0, flex: 1 }}>
-                            <div className="row-name">{t.item}</div>
+                            {inlineEdit?.txId === t.id && inlineEdit.field === "item" ? (
+                              <input
+                                className="input"
+                                autoFocus
+                                aria-label="Edit item name"
+                                value={inlineEdit.value}
+                                onChange={(e) => setInlineEdit((cur) => ({ ...cur, value: e.target.value }))}
+                                onBlur={() => commitInlineEdit(t, "item", inlineEdit.value)}
+                                onKeyDown={(e) => {
+                                  if (e.key === "Enter") { e.preventDefault(); commitInlineEdit(t, "item", inlineEdit.value); }
+                                  if (e.key === "Escape") setInlineEdit(null);
+                                }}
+                                style={{ padding: "3px 8px", fontSize: 14, maxWidth: 280 }}
+                              />
+                            ) : (
+                              <div
+                                className="row-name inline-edit-trigger"
+                                title="Click to rename"
+                                onClick={() => setInlineEdit({ txId: t.id, field: "item", value: t.item || "" })}
+                              >
+                                {t.item}
+                              </div>
+                            )}
                             <div className="row-meta">
-                              {t.category && <span className="chip">{t.category}</span>}
+                              {inlineEdit?.txId === t.id && inlineEdit.field === "category" ? (
+                                <select
+                                  className="select"
+                                  autoFocus
+                                  aria-label={`Change category for ${t.item}`}
+                                  value={inlineEdit.value}
+                                  onChange={(e) => commitInlineEdit(t, "category", e.target.value)}
+                                  onBlur={() => setInlineEdit(null)}
+                                  style={{ padding: "2px 6px", fontSize: 12, width: "auto" }}
+                                >
+                                  <option value="">Uncategorized</option>
+                                  {categories.map((c) => <option key={c.id} value={c.name}>{c.name}</option>)}
+                                </select>
+                              ) : (
+                                <button
+                                  type="button"
+                                  className="chip inline-chip-btn"
+                                  title="Click to change category"
+                                  onClick={() => setInlineEdit({ txId: t.id, field: "category", value: t.category || "" })}
+                                >
+                                  {t.category || "+ Category"}
+                                </button>
+                              )}
+                              {accounts.length > 0 && (
+                                inlineEdit?.txId === t.id && inlineEdit.field === "account_id" ? (
+                                  <select
+                                    className="select"
+                                    autoFocus
+                                    aria-label={`Change account for ${t.item}`}
+                                    value={inlineEdit.value}
+                                    onChange={(e) => commitInlineEdit(t, "account_id", e.target.value)}
+                                    onBlur={() => setInlineEdit(null)}
+                                    style={{ padding: "2px 6px", fontSize: 12, width: "auto" }}
+                                  >
+                                    <option value="">No account</option>
+                                    {accounts.map((a) => <option key={a.id} value={a.id}>{a.name}</option>)}
+                                  </select>
+                                ) : (
+                                  <button
+                                    type="button"
+                                    className="chip inline-chip-btn"
+                                    title="Click to link account"
+                                    onClick={() => setInlineEdit({ txId: t.id, field: "account_id", value: t.account_id || "" })}
+                                  >
+                                    {accountById[t.account_id]?.name || "+ Account"}
+                                  </button>
+                                )
+                              )}
                               {t.source && <span className="row-sub">· {methodLabel(t.source)}</span>}
                               {creditAllocated > 0 && (
                                 <span className="chip tnum" style={{ background: "var(--amber-soft)", color: "var(--amber)" }}>
@@ -730,9 +1065,36 @@ export default function Overview({
                             </div>
                           </div>
                           <div className="amount-cell">
-                            <div className="row-name" style={{ color: income ? "var(--green)" : "var(--ink)" }}>
-                              {signed(displayAmount)}
-                            </div>
+                            {inlineEdit?.txId === t.id && inlineEdit.field === "amount" ? (
+                              <input
+                                className="input tnum"
+                                type="number"
+                                step="0.01"
+                                autoFocus
+                                aria-label="Edit amount"
+                                value={inlineEdit.value}
+                                onChange={(e) => setInlineEdit((cur) => ({ ...cur, value: e.target.value }))}
+                                onBlur={() => commitInlineEdit(t, "amount", inlineEdit.value)}
+                                onKeyDown={(e) => {
+                                  if (e.key === "Enter") { e.preventDefault(); commitInlineEdit(t, "amount", inlineEdit.value); }
+                                  if (e.key === "Escape") setInlineEdit(null);
+                                }}
+                                style={{ padding: "3px 6px", fontSize: 13.5, width: 92, textAlign: "right" }}
+                              />
+                            ) : (
+                              <div
+                                className={`row-name${!claim && (!t.currency || t.currency === "SGD") ? " inline-edit-trigger" : ""}`}
+                                style={{ color: income ? "var(--green)" : "var(--ink)" }}
+                                title={!claim && (!t.currency || t.currency === "SGD") ? "Click to edit amount" : undefined}
+                                onClick={() => {
+                                  if (!claim && (!t.currency || t.currency === "SGD")) {
+                                    setInlineEdit({ txId: t.id, field: "amount", value: String(t.amount) });
+                                  }
+                                }}
+                              >
+                                {signed(displayAmount)}
+                              </div>
+                            )}
                             {t.currency && t.currency !== "SGD" && t.foreign_amount != null && (
                               <div className="fx-sub">{signedForeign(t.foreign_amount, t.currency)}</div>
                             )}
@@ -863,10 +1225,18 @@ export default function Overview({
       />
 
       <Toast
-        message={undoToast?.message}
-        actionLabel={undoToast?.snapshot ? "Undo" : undefined}
-        onAction={undoDelete}
-        onDismiss={() => setUndoToast(null)}
+        message={
+          applyToast
+            ? `Remembered “${applyToast.rule.display_name || applyToast.rule.merchant_key}” → ${applyToast.rule.category}`
+            : undoToast?.message
+        }
+        actionLabel={
+          applyToast
+            ? (applyingBulk ? "Applying…" : `Apply to ${applyToast.count} past`)
+            : (undoToast?.snapshot ? "Undo" : undefined)
+        }
+        onAction={applyToast ? () => runApplySimilar(false) : undoDelete}
+        onDismiss={() => { setApplyToast(null); setUndoToast(null); }}
       />
     </>
   );

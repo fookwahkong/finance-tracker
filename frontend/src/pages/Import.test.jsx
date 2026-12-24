@@ -14,6 +14,9 @@ vi.mock("../api/client", () => ({
   parseStatement: (...args) => parseStatement(...args),
   importStatement: vi.fn(),
 }));
+vi.mock("../api/accounts", () => ({
+  getAccounts: vi.fn().mockResolvedValue({ accounts: [], snapshots: [], migrated: true }),
+}));
 
 import Import from "./Import";
 
@@ -22,25 +25,35 @@ describe("Import", () => {
     getCategories.mockClear();
     const client = createTestQueryClient();
     const { unmount } = renderWithClient(<Import />, client);
-    await screen.findByText(/import statement/i);
+    await screen.findByText(/import & reconcile statement/i);
 
     unmount();
     renderWithClient(<Import />, client);
-    await screen.findByText(/import statement/i);
+    await screen.findByText(/import & reconcile statement/i);
 
     expect(getCategories).toHaveBeenCalledTimes(1);
   });
 
-  it("flags and unchecks possible duplicate rows already present in records", async () => {
+  it("flags matched duplicates and highlights amount discrepancies", async () => {
     parseStatement.mockResolvedValue({
       rows: [
         { date: "2026-08-01", item: "kopitiam  lunch", amount: -6.8, source: "card", suggested_category: "Food" },
+        {
+          date: "2026-08-02",
+          item: "Ya Kun Toast",
+          amount: -7.5,
+          source: "card",
+          suggested_category: "Food",
+          reconcile_status: "discrepancy",
+          amount_delta: -2.0,
+          matched_tx: { id: "tx-2", date: "2026-08-02", item: "Ya Kun", amount: -5.5 },
+        },
         { date: "2026-08-02", item: "MRT top-up", amount: -20.0, source: "card", suggested_category: "Transport" },
       ],
     });
     const client = createTestQueryClient();
     renderWithClient(<Import />, client);
-    await screen.findByText(/import statement/i);
+    await screen.findByText(/import & reconcile statement/i);
     await waitFor(() => expect(getTransactions).toHaveBeenCalled());
 
     const fileInput = document.querySelector('input[type="file"]');
@@ -48,6 +61,7 @@ describe("Import", () => {
     fireEvent.change(fileInput, { target: { files: [file] } });
 
     expect(await screen.findByText("Possible duplicate")).toBeInTheDocument();
+    expect(screen.getByText(/Discrepancy \(/)).toBeInTheDocument();
     expect(screen.getByLabelText(/include kopitiam\s+lunch/i)).not.toBeChecked();
     expect(screen.getByLabelText(/include mrt top-up/i)).toBeChecked();
   });

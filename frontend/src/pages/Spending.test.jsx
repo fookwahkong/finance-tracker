@@ -10,6 +10,13 @@ vi.mock("../api/client", () => ({
 }));
 const getClaims = vi.fn().mockResolvedValue([]);
 vi.mock("../api/claims", () => ({ getClaims: (...args) => getClaims(...args) }));
+vi.mock("../api/accounts", () => ({
+  getAccounts: vi.fn().mockResolvedValue({ accounts: [], snapshots: [], migrated: true }),
+}));
+vi.mock("../api/merchantRules", () => ({
+  getMerchantRules: vi.fn().mockResolvedValue({ rules: [], migrated: true }),
+  applyMerchantRule: vi.fn().mockResolvedValue({ updated: 0 }),
+}));
 
 import Spending from "./Spending";
 

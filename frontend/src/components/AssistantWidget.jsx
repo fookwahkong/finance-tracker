@@ -39,9 +39,16 @@ export default function AssistantWidget({
     return () => document.removeEventListener("keydown", onKey);
   });
 
-  async function send(e) {
-    e.preventDefault();
-    const text = input.trim();
+  const QUICK_PROMPTS = [
+    "What's my net worth?",
+    "How much did I spend this month?",
+    "Who owes me money?",
+    "Which bills are due or overdue?",
+    "Summarize my trips",
+  ];
+
+  async function submitMessage(rawText) {
+    const text = rawText.trim();
     if (!text || loading) return;
     setMessages((m) => [...m, { role: "user", text }]);
     setInput("");
@@ -63,6 +70,11 @@ export default function AssistantWidget({
     } finally {
       setLoading(false);
     }
+  }
+
+  async function send(e) {
+    e.preventDefault();
+    await submitMessage(input);
   }
 
   return (
@@ -95,7 +107,7 @@ export default function AssistantWidget({
             <div className="modal-head">
               <div>
                 <div className="modal-title">Finance Assistant</div>
-                <div className="modal-sub">Ask about spending, budgets, net worth, or holdings.</div>
+                <div className="modal-sub">Ask about spending, budgets, net worth, accounts, claims, bills, trips, or holdings.</div>
               </div>
               <button
                 type="button"
@@ -110,7 +122,20 @@ export default function AssistantWidget({
               {messages.length === 0 && (
                 <div className="empty" style={{ margin: "auto" }}>
                   <div className="empty-title">Ask anything about your finances</div>
-                  <div className="empty-desc">Try “How much did I spend on food this month?” or “Am I over budget?”</div>
+                  <div className="empty-desc">All numbers are live and in SGD, with shared claims factored in.</div>
+                  <div className="assistant-prompts">
+                    {QUICK_PROMPTS.map((prompt) => (
+                      <button
+                        key={prompt}
+                        type="button"
+                        className="assistant-prompt-chip"
+                        onClick={() => submitMessage(prompt)}
+                        disabled={loading}
+                      >
+                        {prompt}
+                      </button>
+                    ))}
+                  </div>
                 </div>
               )}
               {messages.map((m, i) => (

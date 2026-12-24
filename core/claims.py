@@ -117,3 +117,142 @@ def settlement_effects(claim: dict, links: list[dict]) -> dict:
         "excluded_income": min(received, expected),
         "variance_line": var,
     }
+
+
+def enrich_claim(claim: dict, links: list[dict], participants: list[dict]) -> dict:
+    """Attach per-participant balances and rolled-up received/remaining totals to a claim."""
+    from core.money import round_money, sub_money, to_decimal
+
+    enriched = dict(claim)
+    if not participants:
+        received = received_total(links)
+        expected = round_money(to_decimal(claim.get("expected", 0)))
+        rem = sub_money(expected, received)
+        enriched["links"] = links
+        enriched["received"] = received
+        enriched["remaining"] = rem
+        enriched["overpaid"] = round_money(max(Decimal("0"), -to_decimal(rem)))
+        return enriched
+
+    total_expected = Decimal("0")
+    total_received = Decimal("0")
+    enriched_participants = []
+    for participant in participants:
+        p_links = [link for link in links if link.get("participant_id") == participant["id"]]
+        received = to_decimal(received_total(p_links))
+        owed = to_decimal(participant.get("share_amount", 0))
+        rem = owed - received
+        enriched_participants.append(
+            {
+                **participant,
+                "links": p_links,
+                "received": round_money(received),
+                "remaining": round_money(rem),
+                "overpaid": round_money(max(Decimal("0"), -rem)),
+            }
+        )
+        if not participant.get("is_owner"):
+            total_expected += owed
+            total_received += received
+
+    owner = next((p for p in participants if p.get("is_owner")), None)
+    enriched["participants"] = enriched_participants
+    enriched["links"] = links
+    enriched["my_share"] = round_money(to_decimal(owner["share_amount"])) if owner else 0.0
+    enriched["expected"] = round_money(total_expected)
+    enriched["received"] = round_money(total_received)
+    enriched["remaining"] = round_money(total_expected - total_received)
+    return enriched
+
+
+def apply_claim_adjustments(
+    transactions: list[dict],
+    claims: list[dict],
+    links: list[dict],
+) -> list[dict]:
+    """Mirror frontend/src/lib/claims.js:applyClaimAdjustments using Decimal math.
+
+    For any claim (open or settled) with linked repayments:
+    - Claimed debit's amount is increased by `min(received, expected)` (reducing spend magnitude).
+    - Linked credit's amount is decreased by total `allocated_amount` (floored at 0).
+    Returns shallow copies; input dicts are never mutated.
+    """
+    from core.money import round_money, to_decimal
+
+    if not claims or not links:
+        return [dict(tx) for tx in transactions]
+
+    received_by_claim: dict[str, Decimal] = {}
+    allocated_by_credit: dict[str, Decimal] = {}
+    for link in links:
+        cid = link.get("claim_id")
+        amt = to_decimal(link.get("allocated_amount", 0))
+        if cid:
+            received_by_claim[cid] = received_by_claim.get(cid, Decimal("0")) + amt
+        credit_id = link.get("credit_tx_id")
+        if credit_id:
+            allocated_by_credit[credit_id] = allocated_by_credit.get(credit_id, Decimal("0")) + amt
+
+    claim_by_debit = {c["debit_tx_id"]: c for c in claims if c.get("debit_tx_id") and c.get("id")}
+
+    adjusted = []
+    for tx in transactions:
+        copy = dict(tx)
+        tx_id = tx.get("id")
+        raw_amt = to_decimal(tx.get("amount", 0))
+
+        claim = claim_by_debit.get(tx_id) if tx_id else None
+        if claim is not None:
+            received = received_by_claim.get(claim["id"], Decimal("0"))
+            expected = to_decimal(claim.get("expected", 0))
+            adjustment = min(received, expected)
+            if adjustment > 0:
+                copy["amount"] = round_money(raw_amt + adjustment)
+                if copy.get("foreign_amount") is not None and raw_amt < 0:
+                    ratio = to_decimal(copy["amount"]) / raw_amt
+                    copy["foreign_amount"] = round_money(
+                        to_decimal(copy["foreign_amount"]) * max(Decimal("0"), ratio)
+                    )
+        elif tx_id and tx_id in allocated_by_credit:
+            allocated = allocated_by_credit[tx_id]
+            copy["amount"] = round_money(max(Decimal("0"), raw_amt - allocated))
+
+        adjusted.append(copy)
+    return adjusted
+
+
+def summarize_open_claims(
+    claims: list[dict],
+    links: list[dict],
+    participants: list[dict],
+) -> dict:
+    """Compute open claim count and total remaining SGD owed to the user."""
+    from core.money import round_money, to_decimal
+
+    links_by_claim: dict[str, list[dict]] = {}
+    for link in links:
+        links_by_claim.setdefault(link["claim_id"], []).append(link)
+    participants_by_claim: dict[str, list[dict]] = {}
+    for p in participants:
+        participants_by_claim.setdefault(p["claim_id"], []).append(p)
+
+    open_enriched = []
+    total_remaining = Decimal("0")
+    for claim in claims:
+        if claim.get("status") != "open":
+            continue
+        item = enrich_claim(
+            claim,
+            links_by_claim.get(claim["id"], []),
+            participants_by_claim.get(claim["id"], []),
+        )
+        open_enriched.append(item)
+        rem = to_decimal(item.get("remaining", 0))
+        if rem > 0:
+            total_remaining += rem
+
+    return {
+        "count": len(open_enriched),
+        "remaining_sgd": round_money(total_remaining),
+        "claims": open_enriched,
+    }

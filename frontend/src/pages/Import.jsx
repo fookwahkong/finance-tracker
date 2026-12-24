@@ -1,6 +1,7 @@
 import { useMemo, useRef, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { parseStatement, importStatement, getCategories, getTransactions } from "../api/client";
+import { getAccounts } from "../api/accounts";
 import { queryKeys } from "../api/queryKeys";
 import { roundCents, signed } from "../lib/format";
 
@@ -26,8 +27,17 @@ export default function Import() {
     queryKey: queryKeys.transactions("all"),
     queryFn: () => getTransactions(),
   });
+  const { data: accountWorkspace = { accounts: [] } } = useQuery({
+    queryKey: queryKeys.accounts,
+    queryFn: getAccounts,
+    retry: false,
+  });
+  const accounts = accountWorkspace?.accounts || [];
+
   const [rows, setRows] = useState([]);
   const [fileName, setFileName] = useState("");
+  const [statusFilter, setStatusFilter] = useState("all"); // all | discrepancy | missing | matched
+  const [targetAccountId, setTargetAccountId] = useState("");
   const [busy, setBusy] = useState(false);
   const [importing, setImporting] = useState(false);
   const [error, setError] = useState("");
@@ -52,19 +62,28 @@ export default function Import() {
     const file = e.target.files[0];
     if (!file) return;
     setFileName(file.name);
+    setStatusFilter("all");
     setBusy(true); setError(""); setDone("");
     try {
       const data = await parseStatement(file);
       const seenInFile = new Set();
       setRows(data.rows.map((r) => {
         const fp = transactionFingerprint(r);
-        const possibleDuplicate = existingFingerprints.has(fp) || seenInFile.has(fp);
+        const clientDup = existingFingerprints.has(fp) || seenInFile.has(fp);
         seenInFile.add(fp);
+        const serverStatus = r.reconcile_status;
+        const reconcileStatus = serverStatus
+          ? (serverStatus === "missing" && clientDup ? "matched" : serverStatus)
+          : (clientDup ? "matched" : "missing");
+        const possibleDuplicate = reconcileStatus === "matched" || clientDup;
         return {
           ...r,
           category: r.suggested_category || "",
+          account_id: r.default_account_id || "",
+          reconcileStatus,
           possibleDuplicate,
-          include: !possibleDuplicate,
+          // Default to importing missing rows only; matched & discrepancies require explicit review.
+          include: reconcileStatus === "missing",
         };
       }));
     } catch (err) {
@@ -84,7 +103,7 @@ export default function Import() {
   }
 
   function clearAll({ keepDone = false } = {}) {
-    setRows([]); setFileName(""); setError("");
+    setRows([]); setFileName(""); setError(""); setStatusFilter("all");
     if (!keepDone) setDone("");
     if (fileRef.current) fileRef.current.value = "";
   }
@@ -93,13 +112,20 @@ export default function Import() {
     setBusy(true); setImporting(true); setError(""); setDone("");
     const payload = rows
       .filter((r) => r.include)
-      .map(({ date, item, amount, source, category }) => ({
-        date, item, amount, source, category: category || null,
+      .map(({ date, item, amount, source, category, account_id }) => ({
+        date,
+        item,
+        amount,
+        source,
+        category: category || null,
+        ...(account_id || targetAccountId ? { account_id: account_id || targetAccountId } : {}),
       }));
     try {
       const res = await importStatement(payload);
       queryClient.invalidateQueries({ queryKey: ["transactions"] });
       queryClient.invalidateQueries({ queryKey: queryKeys.categories });
+      queryClient.invalidateQueries({ queryKey: queryKeys.accounts });
+      queryClient.invalidateQueries({ queryKey: queryKeys.merchantRules });
       clearAll({ keepDone: true });
       setDone(`Imported ${res.inserted} transactions.`);
     } catch (err) {
@@ -111,21 +137,27 @@ export default function Import() {
 
   const included = rows.filter((r) => r.include);
   const selectedCount = included.length;
-  const duplicateCount = rows.filter((r) => r.possibleDuplicate).length;
-  const newCatCount = new Set(
-    included.map((r) => r.category).filter((c) => c && !knownNames.has(c))
-  ).size;
+  const matchedCount = rows.filter((r) => r.reconcileStatus === "matched").length;
+  const discrepancyCount = rows.filter((r) => r.reconcileStatus === "discrepancy").length;
+  const missingCount = rows.filter((r) => r.reconcileStatus === "missing").length;
   const net = included.reduce((s, r) => s + r.amount, 0);
+
+  const indexedRows = useMemo(
+    () => rows
+      .map((row, idx) => ({ row, idx }))
+      .filter(({ row }) => statusFilter === "all" || row.reconcileStatus === statusFilter),
+    [rows, statusFilter],
+  );
 
   return (
     <>
       {/* Upload */}
       <section className="card">
         <div className="card-head">
-          <div className="card-title">Import Statement</div>
+          <div className="card-title">Import &amp; Reconcile Statement</div>
         </div>
         <p style={{ margin: "0 0 14px", color: "var(--muted)", fontSize: 14 }}>
-          Upload a digital DBS/POSB PDF statement to extract transactions, automatically detect duplicates, review, and import.
+          Upload a DBS/POSB PDF statement to reconcile against your ledger — spot amount discrepancies for disputes, skip already-logged rows, and import missing transactions with your remembered shop categories.
         </p>
         {error && <div className="form-error" role="alert">{error}</div>}
         {done && <div className="form-ok" role="status">{done}</div>}
@@ -142,6 +174,18 @@ export default function Import() {
             />
           </label>
           {fileName && <span className="row-sub">{fileName}</span>}
+          {rows.length > 0 && accounts.length > 0 && (
+            <select
+              className="select"
+              aria-label="Default account for imported rows"
+              style={{ width: "auto" }}
+              value={targetAccountId}
+              onChange={(e) => setTargetAccountId(e.target.value)}
+            >
+              <option value="">Account: auto / none</option>
+              {accounts.map((a) => <option key={a.id} value={a.id}>{a.name}</option>)}
+            </select>
+          )}
           {rows.length > 0 && (
             <button type="button" className="btn btn-ghost" style={{ marginLeft: "auto" }} onClick={() => clearAll()} disabled={busy}>
               Clear
@@ -159,7 +203,23 @@ export default function Import() {
 
       {rows.length > 0 && (
         <>
-          {duplicateCount > 0 && (
+          {discrepancyCount > 0 && (
+            <div
+              role="alert"
+              style={{
+                padding: "12px 16px",
+                borderRadius: "var(--radius-md)",
+                background: "var(--red-soft)",
+                color: "var(--red)",
+                fontSize: 13.5,
+                fontWeight: 500,
+              }}
+            >
+              Found {discrepancyCount} amount discrepanc{discrepancyCount === 1 ? "y" : "ies"} against your logged transactions — review highlighted rows below for potential billing disputes.
+            </div>
+          )}
+
+          {matchedCount > 0 && (
             <div
               role="status"
               style={{
@@ -171,39 +231,55 @@ export default function Import() {
                 fontWeight: 500,
               }}
             >
-              Detected and unchecked {duplicateCount} possible duplicate{duplicateCount === 1 ? "" : "s"} already in your records. Re-check any row if it was a separate purchase.
+              Matched and unchecked {matchedCount} already-logged transaction{matchedCount === 1 ? "" : "s"}. Re-check any row if it was a separate purchase.
             </div>
           )}
 
-          {/* Summary */}
+          {/* 3-State Reconciliation Summary */}
           <div className="grid-4">
-            <div className="stat">
-              <div className="stat-label">Rows Found</div>
-              <div className="stat-value">{rows.length}</div>
-              <div className="stat-note">Parsed from statement</div>
+            <div className="stat" style={discrepancyCount > 0 ? { borderColor: "var(--red)" } : undefined}>
+              <div className="stat-label">Discrepancies</div>
+              <div className="stat-value" style={discrepancyCount > 0 ? { color: "var(--red)" } : undefined}>{discrepancyCount}</div>
+              <div className="stat-note">Amount mismatch (±3d)</div>
             </div>
             <div className="stat accent">
-              <div className="stat-label">Selected</div>
-              <div className="stat-value">{selectedCount}</div>
-              <div className="stat-note">Will be imported</div>
+              <div className="stat-label">Missing</div>
+              <div className="stat-value">{missingCount}</div>
+              <div className="stat-note">Not in ledger yet</div>
             </div>
             <div className="stat">
-              <div className="stat-label">New Categories</div>
-              <div className="stat-value">{newCatCount}</div>
-              <div className="stat-note">Created on import</div>
+              <div className="stat-label">Matched</div>
+              <div className="stat-value">{matchedCount}</div>
+              <div className="stat-note">Already logged</div>
             </div>
             <div className="stat">
-              <div className="stat-label">Net</div>
+              <div className="stat-label">Selected Net</div>
               <div className="stat-value">{signed(net)}</div>
-              <div className="stat-note">Selected rows</div>
+              <div className="stat-note">{selectedCount} row{selectedCount === 1 ? "" : "s"} to import</div>
             </div>
           </div>
 
           {/* Review table */}
           <section className="card">
-            <div className="card-head">
-              <div className="card-title">Review Transactions</div>
-              <span className="pill tnum" style={{ marginLeft: "auto" }}>{selectedCount} of {rows.length} selected</span>
+            <div className="card-head" style={{ flexWrap: "wrap", gap: 8 }}>
+              <div className="card-title">Reconciliation Review</div>
+              <div style={{ display: "flex", gap: 6, flexWrap: "wrap", marginLeft: "auto" }}>
+                {[
+                  { key: "all", label: `All (${rows.length})` },
+                  { key: "discrepancy", label: `Discrepancies (${discrepancyCount})` },
+                  { key: "missing", label: `Missing (${missingCount})` },
+                  { key: "matched", label: `Matched (${matchedCount})` },
+                ].map((tab) => (
+                  <button
+                    key={tab.key}
+                    type="button"
+                    className={`btn btn-sm ${statusFilter === tab.key ? "btn-primary" : "btn-outline"}`}
+                    onClick={() => setStatusFilter(tab.key)}
+                  >
+                    {tab.label}
+                  </button>
+                ))}
+              </div>
             </div>
             <div className="table-scroll">
               <table className="tbl">
@@ -211,18 +287,26 @@ export default function Import() {
                   <tr>
                     <th style={{ width: 36 }}></th>
                     <th>Date</th>
-                    <th>Item</th>
+                    <th>Item &amp; Status</th>
                     <th>Source</th>
                     <th>Category</th>
                     <th className="num">Amount</th>
                   </tr>
                 </thead>
                 <tbody>
-                  {rows.map((r, i) => {
+                  {indexedRows.map(({ row: r, idx: i }) => {
                     const income = r.amount > 0;
                     const isNew = r.category && !knownNames.has(r.category);
+                    const isDiscrepancy = r.reconcileStatus === "discrepancy";
+                    const isMatched = r.reconcileStatus === "matched";
                     return (
-                      <tr key={i} style={{ opacity: r.include ? 1 : 0.5 }}>
+                      <tr
+                        key={i}
+                        style={{
+                          opacity: r.include || isDiscrepancy ? 1 : 0.55,
+                          background: isDiscrepancy ? "var(--red-soft)" : undefined,
+                        }}
+                      >
                         <td>
                           <input
                             type="checkbox"
@@ -233,7 +317,7 @@ export default function Import() {
                           />
                         </td>
                         <td className="tnum" style={{ color: "var(--muted)", whiteSpace: "nowrap" }}>{r.date}</td>
-                        <td style={{ minWidth: 200 }}>
+                        <td style={{ minWidth: 220 }}>
                           <div style={{ display: "flex", flexDirection: "column", gap: 4 }}>
                             <input
                               className="input"
@@ -242,7 +326,22 @@ export default function Import() {
                               disabled={busy}
                               onChange={(e) => update(i, "item", e.target.value)}
                             />
-                            {r.possibleDuplicate && <span className="dup-badge" style={{ alignSelf: "flex-start" }}>Possible duplicate</span>}
+                            <div style={{ display: "flex", gap: 6, flexWrap: "wrap", alignItems: "center" }}>
+                              {isDiscrepancy && (
+                                <span className="chip" style={{ background: "var(--red)", color: "#fff", fontSize: 11 }}>
+                                  Discrepancy ({signed(r.amount_delta)})
+                                </span>
+                              )}
+                              {isMatched && <span className="dup-badge">Possible duplicate</span>}
+                              {r.from_memory && (
+                                <span className="chip" style={{ fontSize: 11 }}>Remembered</span>
+                              )}
+                            </div>
+                            {r.matched_tx && (
+                              <div className="row-sub">
+                                Ledger: {r.matched_tx.date} · {r.matched_tx.item} ({signed(r.matched_tx.amount)})
+                              </div>
+                            )}
                           </div>
                         </td>
                         <td>{r.source ? <span className="chip">{sourceLabel(r.source)}</span> : <span className="row-sub">—</span>}</td>

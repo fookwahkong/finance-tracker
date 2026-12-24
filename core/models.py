@@ -12,6 +12,7 @@ class TransactionCreate(BaseModel):
     source: Optional[str] = None
     currency: str = "SGD"
     foreign_amount: Optional[float] = None
+    account_id: Optional[str] = None
 
 
 class TransactionUpdate(BaseModel):
@@ -22,6 +23,7 @@ class TransactionUpdate(BaseModel):
     source: Optional[str] = None
     currency: Optional[str] = None
     foreign_amount: Optional[float] = None
+    account_id: Optional[str] = None
 
 
 class Transaction(TransactionCreate):
@@ -34,6 +36,7 @@ class ParsedRow(BaseModel):
     amount: float
     source: Optional[str] = None
     category: Optional[str] = None
+    account_id: Optional[str] = None
 
 
 class ImportRequest(BaseModel):
@@ -172,3 +175,36 @@ class NetWorthSnapshotUpsert(BaseModel):
     liabilities_sgd: float = 0.0
     investment_sgd: float = 0.0
     net_worth_sgd: float
+
+
+class ApiTokenCreate(BaseModel):
+    name: str
+    scopes: list[str] = Field(default_factory=lambda: ["widget:read"])
+    expires_in_days: Optional[int] = None
+
+
+class MerchantRuleUpsert(BaseModel):
+    merchant_key: str
+    match_type: Literal["exact", "contains"] = "exact"
+    display_name: Optional[str] = None
+    category: str
+    default_account_id: Optional[str] = None
+
+
+class MerchantRuleApplyRequest(BaseModel):
+    rename_items: bool = False
+
+
+class QuickIngestRequest(BaseModel):
+    text: Optional[str] = None
+    merchant: Optional[str] = None
+    amount: Optional[float] = None
+    currency: str = "SGD"
+    foreign_amount: Optional[float] = None
+    date: Optional[Date] = None
+    category: Optional[str] = None
+    source: Optional[str] = None
+    account_id: Optional[str] = None
+    account_name: Optional[str] = None
+    card_name: Optional[str] = None
+    direction: Optional[Literal["in", "out"]] = None

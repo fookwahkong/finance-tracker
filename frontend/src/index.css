@@ -1886,6 +1886,51 @@ a { color: inherit; }
 }
 
 .assistant-input-row .input { flex: 1; }
+.assistant-prompts {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 8px;
+  margin-top: 14px;
+}
+.assistant-prompt-chip {
+  padding: 6px 12px;
+  border-radius: 999px;
+  border: 1px solid var(--line);
+  background: var(--surface, #fff);
+  color: var(--ink);
+  font-size: 12.5px;
+  cursor: pointer;
+  transition: border-color 0.15s ease, background 0.15s ease;
+}
+.assistant-prompt-chip:hover:not(:disabled) {
+  border-color: var(--teal);
+  color: var(--teal);
+}
+
+.quick-add-bar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  padding: 12px 16px;
+}
+.inline-edit-trigger {
+  cursor: pointer;
+  border-radius: 4px;
+}
+.inline-edit-trigger:hover {
+  text-decoration: underline dotted var(--muted);
+  text-underline-offset: 3px;
+}
+.inline-chip-btn {
+  border: 1px solid transparent;
+  cursor: pointer;
+  font-family: inherit;
+}
+.inline-chip-btn:hover {
+  border-color: var(--teal);
+}
 
 /* spending insights */
 .insights-grid { align-items: start; }

@@ -16,14 +16,17 @@ from backend.routers import (
     demo,
     fx,
     ingest,
+    merchant_rules,
     networth,
     reports,
     savings,
     statements,
     subscriptions,
     telegram,
+    tokens,
     transactions,
     travel,
+    widget,
 )
 from backend.routers.investments import (
     ai as investments_ai,
@@ -112,6 +115,9 @@ app.include_router(
 app.include_router(investments_ai.router, prefix="/api/investments/ai", tags=["investments"])
 app.include_router(fx.router, prefix="/api/fx", tags=["fx"])
 app.include_router(agent.router, prefix="/api/agent", tags=["agent"])
+app.include_router(tokens.router, prefix="/api/tokens", tags=["tokens"])
+app.include_router(widget.router, prefix="/api/widget", tags=["widget"])
+app.include_router(merchant_rules.router, prefix="/api/merchant-rules", tags=["merchant-rules"])
 
 
 @app.get("/")
