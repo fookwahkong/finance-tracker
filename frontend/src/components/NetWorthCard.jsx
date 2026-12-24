@@ -3,12 +3,15 @@ import { createPortal } from "react-dom";
 import { Link } from "react-router-dom";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { ResponsiveContainer, AreaChart, Area, XAxis, YAxis, Tooltip } from "recharts";
-import { getNetWorth, upsertNetWorth, deleteNetWorth } from "../api/client";
+import {
+  getNetWorth, upsertNetWorth, deleteNetWorth, updateTransaction, deleteTransaction,
+} from "../api/client";
 import {
   getAccounts, createAccount, reconcileAccount, deleteAccount, createTransfer, upsertNetWorthSnapshot,
 } from "../api/accounts";
 import { queryKeys } from "../api/queryKeys";
 import { buildNetWorthSeries, cashForMonth, netFlowMap } from "../lib/aggregate";
+import { isTransferTx } from "../lib/categories";
 import { money, usd, currentMonth, monthLabel } from "../lib/format";
 import { usePortfolioValue } from "../pages/Investments/hooks/usePortfolioValue";
 import { useUsdToSgd } from "../hooks/useUsdToSgd";
@@ -42,18 +45,36 @@ export default function NetWorthCard({ transactions }) {
   const dialogRef = useRef(null);
   const inputRef = useRef(null);
 
-  // Accounts + Transfers + Net Worth Snapshots modal state
-  const { data: workspace = { accounts: [], snapshots: [], migrated: false } } = useQuery({
+  // Accounts + Per-Account Transfers + Net Worth Snapshots modal state
+  const { data: workspace = { accounts: [], snapshots: [], transfers: [], migrated: false } } = useQuery({
     queryKey: queryKeys.accounts,
     queryFn: getAccounts,
     retry: false,
   });
-  const accounts = workspace.accounts || [];
-  const snapshots = workspace.snapshots || [];
+  const accounts = useMemo(() => workspace.accounts || [], [workspace.accounts]);
+  const snapshots = useMemo(() => workspace.snapshots || [], [workspace.snapshots]);
+  const accountById = useMemo(
+    () => Object.fromEntries(accounts.map((a) => [a.id, a])),
+    [accounts],
+  );
+  const allTransfers = useMemo(() => {
+    if (Array.isArray(workspace.transfers) && workspace.transfers.length > 0) {
+      return workspace.transfers;
+    }
+    return (transactions || []).filter(isTransferTx);
+  }, [workspace.transfers, transactions]);
+  const unassignedTransfers = useMemo(
+    () => allTransfers.filter((t) => !t.account_id && !t.transfer_account_id),
+    [allTransfers],
+  );
   const hasAccounts = accounts.length > 0;
 
   const [acctOpen, setAcctOpen] = useState(false);
-  const [acctTab, setAcctTab] = useState("list"); // list | add | transfer
+  const [acctTab, setAcctTab] = useState("list"); // list | add
+  const [expandedAccountId, setExpandedAccountId] = useState(null); // account id or "__unassigned__"
+  const [showRecordTransferFor, setShowRecordTransferFor] = useState(null);
+  const [linkingTxId, setLinkingTxId] = useState(null);
+  const [linkDraft, setLinkDraft] = useState({ account_id: "", transfer_account_id: "" });
   const [acctBusy, setAcctBusy] = useState(false);
   const [acctError, setAcctError] = useState("");
   const [reconcileFor, setReconcileFor] = useState(null);
@@ -292,12 +313,180 @@ export default function NetWorthCard({ transactions }) {
         queryClient.invalidateQueries({ queryKey: ["transactions"] }),
       ]);
       setTransfer({ date: todayIso(), from_account_id: "", to_account_id: "", amount: "", note: "" });
-      setAcctTab("list");
+      setShowRecordTransferFor(null);
     } catch (err) {
       setAcctError(err?.response?.data?.detail || "Unable to record transfer.");
     } finally {
       setAcctBusy(false);
     }
+  }
+
+  async function saveTransferLinks(txId) {
+    setAcctBusy(true);
+    setAcctError("");
+    try {
+      await updateTransaction(txId, {
+        account_id: linkDraft.account_id || null,
+        transfer_account_id: linkDraft.transfer_account_id || null,
+      });
+      await Promise.all([
+        queryClient.invalidateQueries({ queryKey: queryKeys.accounts }),
+        queryClient.invalidateQueries({ queryKey: ["transactions"] }),
+      ]);
+      setLinkingTxId(null);
+    } catch (err) {
+      setAcctError(err?.response?.data?.detail || "Unable to update transfer accounts.");
+    } finally {
+      setAcctBusy(false);
+    }
+  }
+
+  async function moveTransferToSpending(tx) {
+    setAcctBusy(true);
+    setAcctError("");
+    try {
+      await updateTransaction(tx.id, { tx_type: "standard" });
+      await Promise.all([
+        queryClient.invalidateQueries({ queryKey: queryKeys.accounts }),
+        queryClient.invalidateQueries({ queryKey: ["transactions"] }),
+      ]);
+    } catch (err) {
+      setAcctError(err?.response?.data?.detail || "Unable to move transaction back to Spending.");
+    } finally {
+      setAcctBusy(false);
+    }
+  }
+
+  async function removeTransfer(tx) {
+    setAcctBusy(true);
+    setAcctError("");
+    try {
+      await deleteTransaction(tx.id);
+      await Promise.all([
+        queryClient.invalidateQueries({ queryKey: queryKeys.accounts }),
+        queryClient.invalidateQueries({ queryKey: ["transactions"] }),
+      ]);
+    } catch (err) {
+      setAcctError(err?.response?.data?.detail || "Unable to delete transfer.");
+    } finally {
+      setAcctBusy(false);
+    }
+  }
+
+  function renderTransferRow(tx) {
+    const fromName = tx.account_id ? accountById[tx.account_id]?.name : null;
+    const toName = tx.transfer_account_id ? accountById[tx.transfer_account_id]?.name : null;
+    const isLinking = linkingTxId === tx.id;
+    const routeLabel = fromName && toName
+      ? `${fromName} → ${toName}`
+      : fromName
+        ? `From ${fromName}`
+        : toName
+          ? `To ${toName}`
+          : "Accounts not linked";
+    return (
+      <div
+        key={tx.id}
+        style={{
+          padding: "8px 10px",
+          borderRadius: "var(--radius-sm, 8px)",
+          background: "var(--surface-2, rgba(15,23,42,0.03))",
+          marginTop: 6,
+          fontSize: 12.5,
+        }}
+      >
+        <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
+          <div style={{ minWidth: 0, flex: 1 }}>
+            <div style={{ fontWeight: 600 }}>
+              {tx.item}{" "}
+              <span className="chip" style={{ fontSize: 10.5, marginLeft: 4 }}>
+                {tx.category || "Transfer"}
+              </span>
+            </div>
+            <div className="row-sub">
+              {String(tx.date || "").slice(0, 10)} · {routeLabel}
+            </div>
+          </div>
+          <div className="tnum" style={{ fontWeight: 700, whiteSpace: "nowrap" }}>
+            {money(Math.abs(Number(tx.amount || 0)))}
+          </div>
+        </div>
+        {isLinking ? (
+          <div style={{ display: "flex", gap: 6, flexWrap: "wrap", marginTop: 8 }}>
+            <select
+              className="select"
+              aria-label="Transfer from account"
+              value={linkDraft.account_id}
+              onChange={(e) => setLinkDraft((d) => ({ ...d, account_id: e.target.value }))}
+              style={{ flex: "1 1 130px", fontSize: 12 }}
+            >
+              <option value="">From: none</option>
+              {accounts.map((a) => <option key={a.id} value={a.id}>{a.name}</option>)}
+            </select>
+            <select
+              className="select"
+              aria-label="Transfer to account"
+              value={linkDraft.transfer_account_id}
+              onChange={(e) => setLinkDraft((d) => ({ ...d, transfer_account_id: e.target.value }))}
+              style={{ flex: "1 1 130px", fontSize: 12 }}
+            >
+              <option value="">To: none</option>
+              {accounts.map((a) => <option key={a.id} value={a.id}>{a.name}</option>)}
+            </select>
+            <button
+              type="button"
+              className="btn btn-primary btn-sm"
+              disabled={acctBusy}
+              onClick={() => saveTransferLinks(tx.id)}
+            >
+              Save
+            </button>
+            <button
+              type="button"
+              className="btn btn-outline btn-sm"
+              onClick={() => setLinkingTxId(null)}
+            >
+              Cancel
+            </button>
+          </div>
+        ) : (
+          <div style={{ display: "flex", gap: 6, flexWrap: "wrap", marginTop: 6 }}>
+            {accounts.length > 0 && (
+              <button
+                type="button"
+                className="btn btn-outline btn-sm"
+                disabled={acctBusy}
+                onClick={() => {
+                  setLinkingTxId(tx.id);
+                  setLinkDraft({
+                    account_id: tx.account_id || "",
+                    transfer_account_id: tx.transfer_account_id || "",
+                  });
+                }}
+              >
+                Link accounts
+              </button>
+            )}
+            <button
+              type="button"
+              className="btn btn-ghost btn-sm"
+              disabled={acctBusy}
+              onClick={() => moveTransferToSpending(tx)}
+            >
+              Move to Spending
+            </button>
+            <button
+              type="button"
+              className="btn btn-danger btn-sm"
+              disabled={acctBusy}
+              onClick={() => removeTransfer(tx)}
+            >
+              Delete
+            </button>
+          </div>
+        )}
+      </div>
+    );
   }
 
   return (
@@ -508,69 +697,209 @@ export default function NetWorthCard({ transactions }) {
               <button type="button" role="tab" aria-selected={acctTab === "add"} className={`tab${acctTab === "add" ? " is-active" : ""}`} onClick={() => { setAcctError(""); setAcctTab("add"); }}>
                 + Add account
               </button>
-              <button type="button" role="tab" aria-selected={acctTab === "transfer"} className={`tab${acctTab === "transfer" ? " is-active" : ""}`} onClick={() => { setAcctError(""); setAcctTab("transfer"); }}>
-                Transfer
-              </button>
             </div>
 
             {acctError && <div className="form-error" role="alert">{acctError}</div>}
 
             {acctTab === "list" && (
               <div>
-                {accounts.length === 0 ? (
+                {accounts.length === 0 && unassignedTransfers.length === 0 ? (
                   <div className="empty">
                     <div className="empty-title">No accounts added yet</div>
-                    <div className="empty-desc">Add your checking, savings, CPF, credit card, or loan accounts for accurate Net Worth tracking.</div>
+                    <div className="empty-desc">Add your checking, savings, YouTrip, investment, CPF, credit card, or loan accounts for accurate Net Worth and transfer tracking.</div>
                     <button type="button" className="btn btn-primary btn-sm" onClick={() => setAcctTab("add")}>+ Add first account</button>
                   </div>
                 ) : (
-                  accounts.map((a) => (
-                    <div key={a.id} style={{ padding: "10px 0", borderBottom: "1px solid var(--line)" }}>
-                      <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
-                        <div style={{ minWidth: 0, flex: 1 }}>
-                          <div className="row-name">{a.name}</div>
-                          <div className="row-sub">
-                            {TYPE_LABELS[a.type] || a.type} · Reconciled {a.reconciled_date}
+                  <>
+                    {accounts.map((a) => {
+                      const acctTransfers = allTransfers.filter(
+                        (t) => t.account_id === a.id || t.transfer_account_id === a.id,
+                      );
+                      const isExpanded = expandedAccountId === a.id;
+                      return (
+                        <div key={a.id} style={{ padding: "10px 0", borderBottom: "1px solid var(--line)" }}>
+                          <div
+                            role="button"
+                            tabIndex={0}
+                            aria-expanded={isExpanded}
+                            onClick={() => setExpandedAccountId(isExpanded ? null : a.id)}
+                            onKeyDown={(e) => {
+                              if (e.key === "Enter" || e.key === " ") {
+                                e.preventDefault();
+                                setExpandedAccountId(isExpanded ? null : a.id);
+                              }
+                            }}
+                            style={{ display: "flex", alignItems: "center", gap: 10, cursor: "pointer" }}
+                          >
+                            <div style={{ minWidth: 0, flex: 1 }}>
+                              <div className="row-name">
+                                {isExpanded ? "▾" : "▸"} {a.name}
+                              </div>
+                              <div className="row-sub">
+                                {TYPE_LABELS[a.type] || a.type} · Reconciled {a.reconciled_date}
+                                {acctTransfers.length > 0
+                                  ? ` · ${acctTransfers.length} transfer${acctTransfers.length === 1 ? "" : "s"}`
+                                  : ""}
+                              </div>
+                            </div>
+                            <div className="amount-cell" style={{ color: a.is_liability ? "var(--red)" : "var(--ink)" }}>
+                              {a.is_liability ? "−" : ""}{money(a.current_balance)}
+                            </div>
+                          </div>
+
+                          {reconcileFor?.id === a.id ? (
+                            <form onSubmit={submitReconcile} style={{ display: "flex", gap: 8, marginTop: 8 }}>
+                              <input
+                                className="input tnum"
+                                type="number"
+                                step="0.01"
+                                aria-label={`New balance for ${a.name}`}
+                                value={reconcileDraft}
+                                onChange={(e) => setReconcileDraft(e.target.value)}
+                                style={{ flex: 1 }}
+                              />
+                              <button type="submit" className="btn btn-primary btn-sm" disabled={acctBusy}>Save</button>
+                              <button type="button" className="btn btn-outline btn-sm" onClick={() => setReconcileFor(null)}>Cancel</button>
+                            </form>
+                          ) : (
+                            <div style={{ display: "flex", gap: 8, marginTop: 6, flexWrap: "wrap" }}>
+                              <button
+                                type="button"
+                                className="btn btn-outline btn-sm"
+                                onClick={() => { setReconcileFor(a); setReconcileDraft(String(a.current_balance ?? a.reconciled_balance ?? 0)); }}
+                              >
+                                Reconcile
+                              </button>
+                              {accounts.length >= 2 && (
+                                <button
+                                  type="button"
+                                  className="btn btn-ghost btn-sm"
+                                  onClick={() => {
+                                    setExpandedAccountId(a.id);
+                                    setShowRecordTransferFor(showRecordTransferFor === a.id ? null : a.id);
+                                    setTransfer({
+                                      date: todayIso(),
+                                      from_account_id: a.id,
+                                      to_account_id: "",
+                                      amount: "",
+                                      note: "",
+                                    });
+                                  }}
+                                >
+                                  + Record transfer
+                                </button>
+                              )}
+                              <button
+                                type="button"
+                                className="btn btn-danger btn-sm"
+                                onClick={() => setPendingDeleteAcct(a)}
+                              >
+                                Delete
+                              </button>
+                            </div>
+                          )}
+
+                          {isExpanded && (
+                            <div style={{ marginTop: 10, paddingLeft: 12, borderLeft: "2px solid var(--line)" }}>
+                              {showRecordTransferFor === a.id && (
+                                <form onSubmit={submitTransfer} style={{ marginBottom: 10, padding: 10, borderRadius: 8, background: "var(--surface-2, rgba(15,23,42,0.03))" }}>
+                                  <div style={{ fontWeight: 600, fontSize: 12.5, marginBottom: 8 }}>Record transfer from {a.name}</div>
+                                  <div style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
+                                    <select
+                                      className="select"
+                                      required
+                                      aria-label="To account"
+                                      value={transfer.to_account_id}
+                                      onChange={(e) => setTransfer({ ...transfer, to_account_id: e.target.value })}
+                                      style={{ flex: "1 1 140px", fontSize: 12.5 }}
+                                    >
+                                      <option value="">To account…</option>
+                                      {accounts.filter((other) => other.id !== a.id).map((other) => (
+                                        <option key={other.id} value={other.id}>{other.name}</option>
+                                      ))}
+                                    </select>
+                                    <input
+                                      className="input tnum"
+                                      type="number"
+                                      step="0.01"
+                                      min="0.01"
+                                      required
+                                      placeholder="Amount (S$)"
+                                      aria-label="Transfer amount"
+                                      value={transfer.amount}
+                                      onChange={(e) => setTransfer({ ...transfer, amount: e.target.value })}
+                                      style={{ width: 110, fontSize: 12.5 }}
+                                    />
+                                    <input
+                                      className="input"
+                                      type="date"
+                                      required
+                                      aria-label="Transfer date"
+                                      value={transfer.date}
+                                      onChange={(e) => setTransfer({ ...transfer, date: e.target.value })}
+                                      style={{ width: "auto", fontSize: 12.5 }}
+                                    />
+                                    <input
+                                      className="input"
+                                      placeholder="Note (optional)"
+                                      value={transfer.note}
+                                      onChange={(e) => setTransfer({ ...transfer, note: e.target.value })}
+                                      style={{ flex: "1 1 160px", fontSize: 12.5 }}
+                                    />
+                                    <button type="submit" className="btn btn-primary btn-sm" disabled={acctBusy}>
+                                      {acctBusy ? "Saving…" : "Save"}
+                                    </button>
+                                    <button type="button" className="btn btn-outline btn-sm" onClick={() => setShowRecordTransferFor(null)}>
+                                      Cancel
+                                    </button>
+                                  </div>
+                                </form>
+                              )}
+                              {acctTransfers.length === 0 ? (
+                                <div className="row-sub">No transfer or investment records linked to this account yet.</div>
+                              ) : (
+                                acctTransfers.map(renderTransferRow)
+                              )}
+                            </div>
+                          )}
+                        </div>
+                      );
+                    })}
+
+                    {unassignedTransfers.length > 0 && (
+                      <div style={{ padding: "12px 0" }}>
+                        <div
+                          role="button"
+                          tabIndex={0}
+                          aria-expanded={expandedAccountId === "__unassigned__"}
+                          onClick={() =>
+                            setExpandedAccountId(expandedAccountId === "__unassigned__" ? null : "__unassigned__")
+                          }
+                          onKeyDown={(e) => {
+                            if (e.key === "Enter" || e.key === " ") {
+                              e.preventDefault();
+                              setExpandedAccountId(expandedAccountId === "__unassigned__" ? null : "__unassigned__");
+                            }
+                          }}
+                          style={{ display: "flex", alignItems: "center", gap: 10, cursor: "pointer" }}
+                        >
+                          <div style={{ minWidth: 0, flex: 1 }}>
+                            <div className="row-name">
+                              {expandedAccountId === "__unassigned__" ? "▾" : "▸"} Unassigned Transfers ({unassignedTransfers.length})
+                            </div>
+                            <div className="row-sub">
+                              Auto-logged Transfer &amp; Investment records not yet linked to specific accounts
+                            </div>
                           </div>
                         </div>
-                        <div className="amount-cell" style={{ color: a.is_liability ? "var(--red)" : "var(--ink)" }}>
-                          {a.is_liability ? "−" : ""}{money(a.current_balance)}
-                        </div>
+                        {expandedAccountId === "__unassigned__" && (
+                          <div style={{ marginTop: 8, paddingLeft: 12, borderLeft: "2px solid var(--line)" }}>
+                            {unassignedTransfers.map(renderTransferRow)}
+                          </div>
+                        )}
                       </div>
-                      {reconcileFor?.id === a.id ? (
-                        <form onSubmit={submitReconcile} style={{ display: "flex", gap: 8, marginTop: 8 }}>
-                          <input
-                            className="input tnum"
-                            type="number"
-                            step="0.01"
-                            aria-label={`New balance for ${a.name}`}
-                            value={reconcileDraft}
-                            onChange={(e) => setReconcileDraft(e.target.value)}
-                            style={{ flex: 1 }}
-                          />
-                          <button type="submit" className="btn btn-primary btn-sm" disabled={acctBusy}>Save</button>
-                          <button type="button" className="btn btn-outline btn-sm" onClick={() => setReconcileFor(null)}>Cancel</button>
-                        </form>
-                      ) : (
-                        <div style={{ display: "flex", gap: 8, marginTop: 6 }}>
-                          <button
-                            type="button"
-                            className="btn btn-outline btn-sm"
-                            onClick={() => { setReconcileFor(a); setReconcileDraft(String(a.current_balance ?? a.reconciled_balance ?? 0)); }}
-                          >
-                            Reconcile
-                          </button>
-                          <button
-                            type="button"
-                            className="btn btn-danger btn-sm"
-                            onClick={() => setPendingDeleteAcct(a)}
-                          >
-                            Delete
-                          </button>
-                        </div>
-                      )}
-                    </div>
-                  ))
+                    )}
+                  </>
                 )}
               </div>
             )}
@@ -580,7 +909,7 @@ export default function NetWorthCard({ transactions }) {
                 <div className="form-grid modal-form-grid">
                   <div className="field">
                     <label className="field-label" htmlFor="acct-name">Account name</label>
-                    <input id="acct-name" className="input" required placeholder="e.g. DBS Multiplier, CPF OA" value={newAcct.name} onChange={(e) => setNewAcct({ ...newAcct, name: e.target.value })} />
+                    <input id="acct-name" className="input" required placeholder="e.g. DBS Multiplier, YouTrip, Syfe" value={newAcct.name} onChange={(e) => setNewAcct({ ...newAcct, name: e.target.value })} />
                   </div>
                   <div className="field">
                     <label className="field-label" htmlFor="acct-type">Type</label>
@@ -602,50 +931,6 @@ export default function NetWorthCard({ transactions }) {
                   <button type="submit" className="btn btn-primary" disabled={acctBusy}>{acctBusy ? "Saving…" : "Add account"}</button>
                 </div>
               </form>
-            )}
-
-            {acctTab === "transfer" && (
-              accounts.length < 2 ? (
-                <div className="empty">
-                  <div className="empty-title">Add at least two accounts</div>
-                  <div className="empty-desc">Internal transfers move balances between accounts (e.g. paying a credit card bill) without counting as income or spending.</div>
-                </div>
-              ) : (
-                <form onSubmit={submitTransfer}>
-                  <div className="form-grid modal-form-grid">
-                    <div className="field">
-                      <label className="field-label" htmlFor="tr-from">From account</label>
-                      <select id="tr-from" className="select" required value={transfer.from_account_id} onChange={(e) => setTransfer({ ...transfer, from_account_id: e.target.value })}>
-                        <option value="">Select account…</option>
-                        {accounts.map((a) => <option key={a.id} value={a.id}>{a.name}</option>)}
-                      </select>
-                    </div>
-                    <div className="field">
-                      <label className="field-label" htmlFor="tr-to">To account</label>
-                      <select id="tr-to" className="select" required value={transfer.to_account_id} onChange={(e) => setTransfer({ ...transfer, to_account_id: e.target.value })}>
-                        <option value="">Select account…</option>
-                        {accounts.map((a) => <option key={a.id} value={a.id}>{a.name}</option>)}
-                      </select>
-                    </div>
-                    <div className="field">
-                      <label className="field-label" htmlFor="tr-amt">Amount (S$)</label>
-                      <input id="tr-amt" className="input tnum" type="number" step="0.01" min="0.01" required placeholder="e.g. 1200.00" value={transfer.amount} onChange={(e) => setTransfer({ ...transfer, amount: e.target.value })} />
-                    </div>
-                    <div className="field">
-                      <label className="field-label" htmlFor="tr-date">Date</label>
-                      <input id="tr-date" className="input" type="date" required value={transfer.date} onChange={(e) => setTransfer({ ...transfer, date: e.target.value })} />
-                    </div>
-                  </div>
-                  <div className="field" style={{ marginTop: 12 }}>
-                    <label className="field-label" htmlFor="tr-note">Note (optional)</label>
-                    <input id="tr-note" className="input" placeholder="e.g. Credit card bill payment" value={transfer.note} onChange={(e) => setTransfer({ ...transfer, note: e.target.value })} />
-                  </div>
-                  <div className="modal-actions">
-                    <button type="button" className="btn btn-outline" onClick={() => setAcctTab("list")}>Cancel</button>
-                    <button type="submit" className="btn btn-primary" disabled={acctBusy}>{acctBusy ? "Recording…" : "Record transfer"}</button>
-                  </div>
-                </form>
-              )
             )}
           </div>
         </div>,

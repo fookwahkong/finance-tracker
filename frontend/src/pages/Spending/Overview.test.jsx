@@ -303,4 +303,28 @@ describe("Overview period", () => {
     const dateInput = screen.getByRole("dialog").querySelector('input[type="date"]');
     expect(dateInput).toHaveValue("2026-08-18");
   });
+
+  it("excludes Transfer and Investment transactions from Spending totals and list", () => {
+    const txs = [
+      { id: "t1", date: "2026-08-20", item: "Dinner", amount: -40, category: "Food & Drink" },
+      { id: "t2", date: "2026-08-21", item: "YOU TECHNOLOGIES GROUP payment", amount: -500, category: "Transfer", tx_type: "standard" },
+      { id: "t3", date: "2026-08-22", item: "Syfe Top-up", amount: -1000, category: "Investment" },
+    ];
+    render(
+      <Overview
+        transactions={txs}
+        categories={[]}
+        claims={[]}
+        claimLinks={[]}
+        onChanged={vi.fn()}
+        reloadClaims={vi.fn()}
+        period={trip}
+      />,
+    );
+    expect(screen.getByText("Dinner")).toBeInTheDocument();
+    expect(screen.queryByText("YOU TECHNOLOGIES GROUP payment")).not.toBeInTheDocument();
+    expect(screen.queryByText("Syfe Top-up")).not.toBeInTheDocument();
+    const moneyOutCard = screen.getByText("Money out").closest(".card");
+    expect(within(moneyOutCard).getByText("−S$40.00")).toBeInTheDocument();
+  });
 });

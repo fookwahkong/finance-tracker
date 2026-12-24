@@ -13,6 +13,8 @@ class TransactionCreate(BaseModel):
     currency: str = "SGD"
     foreign_amount: Optional[float] = None
     account_id: Optional[str] = None
+    transfer_account_id: Optional[str] = None
+    tx_type: Optional[Literal["standard", "transfer"]] = None
 
 
 class TransactionUpdate(BaseModel):
@@ -24,6 +26,8 @@ class TransactionUpdate(BaseModel):
     currency: Optional[str] = None
     foreign_amount: Optional[float] = None
     account_id: Optional[str] = None
+    transfer_account_id: Optional[str] = None
+    tx_type: Optional[Literal["standard", "transfer"]] = None
 
 
 class Transaction(TransactionCreate):
@@ -43,13 +47,22 @@ class ImportRequest(BaseModel):
     rows: list[ParsedRow]
 
 
+CategoryType = Literal["expense", "income"]
+
+
 class CategoryCreate(BaseModel):
     name: str
+    type: CategoryType = "expense"
+
+
+class CategoryUpdate(BaseModel):
+    type: CategoryType
 
 
 class Category(BaseModel):
     id: str
     name: str
+    type: CategoryType = "expense"
 
 
 class BudgetUpsert(BaseModel):

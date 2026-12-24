@@ -9,10 +9,12 @@ from fastapi import APIRouter, Depends, Header, HTTPException
 import core.email_parser as email_parser
 import core.gmail as gmail
 from backend.deps import require_api_token
+from backend.routers.categories import _infer_type as _infer_category_type
 from core.db import ScopedDB, scoped_client, supabase
 from core.merchants import (
     find_duplicate_transaction,
     is_missing_table_error,
+    learn_merchant_rule,
     load_merchant_rules,
     match_merchant_rule,
 )
@@ -33,8 +35,17 @@ def _today_sgt():
     return datetime.now(SGT).date()
 
 
-def _known_categories(db) -> list[str]:
-    return [c["name"] for c in (db.table("categories").select("name").execute().data or [])]
+def _load_categories(db) -> tuple[list[str], list[str], list[str]]:
+    """Return `(all_names, expense_names, income_names)`."""
+    rows = db.table("categories").select("*").execute().data or []
+    all_names = [c["name"] for c in rows if c.get("name")]
+    expense_names = [
+        c["name"] for c in rows if c.get("name") and _infer_category_type(c) == "expense"
+    ]
+    income_names = [
+        c["name"] for c in rows if c.get("name") and _infer_category_type(c) == "income"
+    ]
+    return all_names, (expense_names or all_names), (income_names or all_names)
 
 
 def _recent_transactions(db, *, days: int = 14) -> list[dict]:
@@ -71,6 +82,23 @@ def _resolve_account_id(db, name_hint: str | None) -> str | None:
     return None
 
 
+def _default_investment_account_id(db) -> str | None:
+    try:
+        rows = (
+            db.table("accounts")
+            .select("id,type")
+            .eq("type", "investment")
+            .order("name")
+            .limit(1)
+            .execute()
+            .data
+            or []
+        )
+        return rows[0]["id"] if rows else None
+    except Exception:
+        return None
+
+
 def _verify_cron_secret(authorization: str = Header(...)):
     if authorization != f"Bearer {os.environ.get('CRON_SECRET', '')}":
         raise HTTPException(status_code=401, detail="Unauthorized")
@@ -94,6 +122,8 @@ def _insert(
     source: str,
     *,
     account_id: str | None = None,
+    transfer_account_id: str | None = None,
+    tx_type: str | None = None,
     currency: str = "SGD",
     foreign_amount: float | None = None,
 ) -> dict:
@@ -109,6 +139,10 @@ def _insert(
     }
     if account_id is not None:
         payload["account_id"] = account_id
+    if transfer_account_id is not None:
+        payload["transfer_account_id"] = transfer_account_id
+    if tx_type is not None:
+        payload["tx_type"] = tx_type
     return supabase.table("transactions").insert(payload).execute().data[0]
 
 
@@ -121,7 +155,7 @@ def ingest_email(_=Depends(_verify_cron_secret)):
         raise HTTPException(status_code=503, detail=f"Gmail unavailable: {e}")
 
     db = ScopedDB(supabase, os.environ["PERSONAL_USER_ID"])
-    categories = _known_categories(db)
+    all_cats, expense_cats, income_cats = _load_categories(db)
     rules, _ = load_merchant_rules(db)
     recent_txs = _recent_transactions(db)
 
@@ -129,12 +163,16 @@ def ingest_email(_=Depends(_verify_cron_secret)):
     duplicates_skipped = 0
     for msg in emails:
         try:
-            parsed_email = email_parser.parse_with_llm_fallback(msg["body"], categories)
+            parsed_email = email_parser.parse_with_llm_fallback(msg["body"], all_cats)
         except Exception as e:
             print(f"Skipping email {msg['id']}: {e}")
             continue
 
         raw_merchant = parsed_email["merchant"]
+        is_inflow = parsed_email.get("direction") == "in"
+        llm_cats = (
+            [*income_cats, "Transfer"] if is_inflow else [*expense_cats, "Transfer", "Investment"]
+        )
         rule = match_merchant_rule(raw_merchant, rules)
         account_id = rule.get("default_account_id") if rule else None
 
@@ -143,7 +181,7 @@ def ingest_email(_=Depends(_verify_cron_secret)):
             category = rule.get("category") or DEFAULT_CATEGORY
         else:
             try:
-                parsed = parse_transaction(f"{raw_merchant} ${parsed_email['amount']}", categories)
+                parsed = parse_transaction(f"{raw_merchant} ${parsed_email['amount']}", llm_cats)
             except Exception:
                 parsed = {}
             item = parsed.get("item") or raw_merchant
@@ -151,7 +189,7 @@ def ingest_email(_=Depends(_verify_cron_secret)):
 
         # Authoritative email direction decides the sign.
         magnitude = abs(float(parsed_email["amount"]))
-        amount = magnitude if parsed_email.get("direction") == "in" else -magnitude
+        amount = magnitude if is_inflow else -magnitude
         tx_date = parsed_email.get("date") or _today_sgt().isoformat()
         source = _email_source(msg.get("sender", ""), parsed_email.get("format"))
 
@@ -166,10 +204,16 @@ def ingest_email(_=Depends(_verify_cron_secret)):
             "account_id": account_id,
         }
         try:
-            validated = validate_transaction(candidate, categories)
+            validated = validate_transaction(candidate, all_cats)
         except (ValidationError, RuntimeError) as exc:
             print(f"Skipping invalid email {msg['id']}: {exc}")
             continue
+
+        transfer_account_id = validated.transfer_account_id
+        if validated.category == "Investment" and not transfer_account_id:
+            inv_id = _default_investment_account_id(db)
+            if inv_id and inv_id != validated.account_id:
+                transfer_account_id = inv_id
 
         if find_duplicate_transaction(
             {
@@ -191,10 +235,23 @@ def ingest_email(_=Depends(_verify_cron_secret)):
             tx_date=validated.date.isoformat(),
             source=validated.source or source,
             account_id=validated.account_id,
+            transfer_account_id=transfer_account_id,
+            tx_type=validated.tx_type,
             currency=validated.currency,
             foreign_amount=validated.foreign_amount,
         )
         recent_txs.append(inserted)
+        # Persist Shop Memory on first auto-log so repeat logs stay consistent.
+        if rule is None and validated.category:
+            learned = learn_merchant_rule(
+                db,
+                item=raw_merchant,
+                category=validated.category,
+                account_id=validated.account_id,
+                display_name=validated.item,
+            )
+            if learned:
+                rules.insert(0, learned)
         gmail.mark_read(msg["id"])
         count += 1
 
@@ -213,17 +270,19 @@ def quick_ingest(
     falling back to LLM categorization and deduplicates recent cross-channel entries.
     """
     db = scoped_client(token_info["user_id"])
-    categories = _known_categories(db)
+    all_cats, expense_cats, income_cats = _load_categories(db)
     rules, _ = load_merchant_rules(db)
     recent_txs = _recent_transactions(db)
 
     matched_rule = None
+    raw_merchant_for_memory = ""
     tx_date = (body.date or _today_sgt()).isoformat()
     currency = (body.currency or "SGD").upper()
     account_id = body.account_id or _resolve_account_id(db, body.card_name or body.account_name)
 
     if body.merchant and (body.amount is not None or body.foreign_amount is not None):
         raw_merchant = body.merchant.strip()
+        raw_merchant_for_memory = raw_merchant
         matched_rule = match_merchant_rule(raw_merchant, rules)
         item = (matched_rule.get("display_name") if matched_rule else None) or raw_merchant
         if account_id is None and matched_rule:
@@ -239,10 +298,15 @@ def quick_ingest(
         else:
             signed_val = -abs(val) if val > 0 else val
 
+        llm_cats = (
+            [*income_cats, "Transfer"]
+            if signed_val > 0
+            else [*expense_cats, "Transfer", "Investment"]
+        )
         category = body.category or (matched_rule.get("category") if matched_rule else None)
         if not category:
             try:
-                parsed = parse_transaction(f"{raw_merchant} {abs(signed_val)}", categories)
+                parsed = parse_transaction(f"{raw_merchant} {abs(signed_val)}", llm_cats)
                 category = parsed.get("category")
                 if not matched_rule and parsed.get("item"):
                     item = parsed["item"]
@@ -262,13 +326,14 @@ def quick_ingest(
     elif body.text:
         try:
             cleaned = validate_raw_text(body.text)
-            parsed = parse_transaction(cleaned, categories)
+            parsed = parse_transaction(cleaned, [*all_cats, "Transfer", "Investment"])
         except ValidationError as exc:
             raise HTTPException(status_code=422, detail=str(exc)) from exc
         except ValueError as exc:
             raise HTTPException(status_code=422, detail=f"Could not parse text: {exc}") from exc
 
         raw_item = parsed.get("item") or cleaned
+        raw_merchant_for_memory = raw_item
         matched_rule = match_merchant_rule(raw_item, rules)
         if matched_rule:
             parsed["item"] = matched_rule.get("display_name") or raw_item
@@ -292,7 +357,7 @@ def quick_ingest(
         )
 
     try:
-        validated = validate_transaction(candidate, categories)
+        validated = validate_transaction(candidate, all_cats)
     except ValidationError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
     except RuntimeError as exc:
@@ -312,9 +377,23 @@ def quick_ingest(
 
     payload = validated.model_dump()
     payload["date"] = payload["date"].isoformat()
-    if payload.get("account_id") is None:
-        payload.pop("account_id", None)
+    if validated.category == "Investment" and not payload.get("transfer_account_id"):
+        inv_id = _default_investment_account_id(db)
+        if inv_id and inv_id != payload.get("account_id"):
+            payload["transfer_account_id"] = inv_id
+    for optional_key in ("account_id", "transfer_account_id", "tx_type"):
+        if payload.get(optional_key) is None:
+            payload.pop(optional_key, None)
+
     inserted = db.table("transactions").insert(payload).execute().data[0]
+    if matched_rule is None and validated.category and raw_merchant_for_memory:
+        learn_merchant_rule(
+            db,
+            item=raw_merchant_for_memory,
+            category=validated.category,
+            account_id=validated.account_id,
+            display_name=validated.item,
+        )
     return {
         "status": "created",
         "transaction": inserted,

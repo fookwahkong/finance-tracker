@@ -1,8 +1,8 @@
 import { useMemo, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { getBudgets, upsertBudget, getTransactions } from "../api/client";
+import { getBudgets, upsertBudget, getTransactions, getCategories } from "../api/client";
 import { queryKeys } from "../api/queryKeys";
-import { CATEGORIES, emojiFor } from "../lib/categories";
+import { CATEGORIES, categoryType, emojiFor, isTransferCategory } from "../lib/categories";
 import { money } from "../lib/format";
 import { yearsInData, categoryYearStats, budgetStatus } from "../lib/aggregate";
 import SavingsGoals from "./SavingsGoals";
@@ -25,6 +25,11 @@ export default function Budget() {
     queryKey: queryKeys.transactions(),
     queryFn: () => getTransactions(),
   });
+  const { data: userCategories = [] } = useQuery({
+    queryKey: queryKeys.categories,
+    queryFn: () => (getCategories ? getCategories().catch(() => []) : Promise.resolve([])),
+    retry: false,
+  });
   const [drafts, setDrafts] = useState({});
   const [savingCat, setSavingCat] = useState(null);
   const [saveError, setSaveError] = useState("");
@@ -33,11 +38,18 @@ export default function Budget() {
 
   const years = useMemo(() => yearsInData(transactions), [transactions]);
 
-  const rows = useMemo(() => CATEGORIES.map((cat) => {
+  const budgetCategories = useMemo(() => {
+    const expenseList = (userCategories || [])
+      .filter((c) => c?.name && !isTransferCategory(c.name) && categoryType(c) === "expense")
+      .map((c) => c.name);
+    return expenseList.length > 0 ? expenseList : CATEGORIES;
+  }, [userCategories]);
+
+  const rows = useMemo(() => budgetCategories.map((cat) => {
     const { months, average } = categoryYearStats(transactions, Number(year), cat);
     const budget = budgets[cat] || 0;
     return { cat, months, average, budget, status: budgetStatus(average, budget) };
-  }), [transactions, year, budgets]);
+  }), [budgetCategories, transactions, year, budgets]);
 
   const counts = useMemo(
     () => rows.reduce((acc, r) => { acc[r.status] += 1; return acc; }, { on: 0, watch: 0, over: 0 }),

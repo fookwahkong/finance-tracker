@@ -1,7 +1,7 @@
 import { useMemo, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import {
-  getCategories, createCategory, deleteCategory,
+  getCategories, createCategory, deleteCategory, updateCategoryType,
   getTransactions, getBudgets, getSubscriptions, getSavings, getNetWorth,
 } from "../api/client";
 import { getAccounts } from "../api/accounts";
@@ -13,12 +13,13 @@ import {
   getMerchantRules,
   upsertMerchantRule,
   deleteMerchantRule,
+  clearMerchantRules,
   seedMerchantRules,
-  applyMerchantRule,
 } from "../api/merchantRules";
 import { queryKeys } from "../api/queryKeys";
 import { useAuth } from "../auth/AuthContext";
 import ConfirmDialog from "../components/ConfirmDialog";
+import { TRANSFER_CATEGORIES, categoryType } from "../lib/categories";
 
 function triggerDownload(blob, filename) {
   const url = URL.createObjectURL(blob);
@@ -72,8 +73,10 @@ export default function Settings() {
   });
 
   const [newName, setNewName] = useState("");
+  const [newType, setNewType] = useState("expense");
   const [error, setError] = useState("");
   const [saving, setSaving] = useState(false);
+  const [switchingCatId, setSwitchingCatId] = useState(null);
   const [pendingDelete, setPendingDelete] = useState(null);
   const [deleting, setDeleting] = useState(false);
   const [deleteError, setDeleteError] = useState("");
@@ -95,7 +98,7 @@ export default function Settings() {
   const [revoking, setRevoking] = useState(false);
   const [revokeError, setRevokeError] = useState("");
 
-  // Merchant memory state
+  // Shop Memory state
   const [ruleForm, setRuleForm] = useState({
     merchant_key: "",
     match_type: "exact",
@@ -103,10 +106,14 @@ export default function Settings() {
     category: "",
     default_account_id: "",
   });
+  const [showMoreRuleOpts, setShowMoreRuleOpts] = useState(false);
+  const [ruleSearch, setRuleSearch] = useState("");
   const [ruleBusy, setRuleBusy] = useState(false);
   const [ruleStatus, setRuleStatus] = useState("");
   const [ruleError, setRuleError] = useState("");
-  const [renameOnApply, setRenameOnApply] = useState(false);
+  const [pendingClearRules, setPendingClearRules] = useState(false);
+  const [clearingRules, setClearingRules] = useState(false);
+  const [clearRulesError, setClearRulesError] = useState("");
 
   const tokens = tokenWorkspace?.tokens || [];
   const tokensMigrated = tokenWorkspace?.migrated !== false;
@@ -117,6 +124,23 @@ export default function Settings() {
     () => Object.fromEntries(accounts.map((a) => [a.id, a])),
     [accounts],
   );
+  const expenseCategories = useMemo(
+    () => categories.filter((c) => categoryType(c) === "expense"),
+    [categories],
+  );
+  const incomeCategories = useMemo(
+    () => categories.filter((c) => categoryType(c) === "income"),
+    [categories],
+  );
+  const filteredRules = useMemo(() => {
+    const q = ruleSearch.trim().toLowerCase();
+    if (!q) return rules;
+    return rules.filter((r) =>
+      String(r.display_name || "").toLowerCase().includes(q)
+      || String(r.merchant_key || "").toLowerCase().includes(q)
+      || String(r.category || "").toLowerCase().includes(q)
+    );
+  }, [rules, ruleSearch]);
   const widgetUrl = `${window.location.origin}/api/widget/summary`;
   const quickIngestUrl = `${window.location.origin}/api/ingest/quick`;
 
@@ -125,7 +149,7 @@ export default function Settings() {
     if (!newName.trim()) return;
     setSaving(true);
     try {
-      await createCategory(newName.trim());
+      await createCategory(newName.trim(), newType);
       setNewName("");
       setError("");
       queryClient.invalidateQueries({ queryKey: queryKeys.categories });
@@ -133,6 +157,20 @@ export default function Settings() {
       setError(err?.response?.data?.detail || "Failed to add category.");
     } finally {
       setSaving(false);
+    }
+  }
+
+  async function handleSwitchCategoryType(cat) {
+    const nextType = categoryType(cat) === "income" ? "expense" : "income";
+    setSwitchingCatId(cat.id);
+    setError("");
+    try {
+      await updateCategoryType(cat.id, nextType);
+      queryClient.invalidateQueries({ queryKey: queryKeys.categories });
+    } catch (err) {
+      setError(err?.response?.data?.detail || "Failed to update category type.");
+    } finally {
+      setSwitchingCatId(null);
     }
   }
 
@@ -248,21 +286,21 @@ export default function Settings() {
     }
   }
 
-  async function handleApplyRule(rule) {
-    setRuleBusy(true);
+  async function confirmClearRules() {
+    setClearingRules(true);
+    setClearRulesError("");
     setRuleError("");
     setRuleStatus("");
     try {
-      const res = await applyMerchantRule(rule.id, { rename_items: renameOnApply });
-      setRuleStatus(
-        `Applied “${rule.display_name || rule.merchant_key}” to ${res.updated} past transaction${res.updated === 1 ? "" : "s"}.`
-      );
-      queryClient.invalidateQueries({ queryKey: ["transactions"] });
-      queryClient.invalidateQueries({ queryKey: queryKeys.accounts });
+      await clearMerchantRules();
+      setPendingClearRules(false);
+      setRuleSearch("");
+      setRuleStatus("Cleared all remembered shop rules.");
+      queryClient.invalidateQueries({ queryKey: queryKeys.merchantRules });
     } catch (err) {
-      setRuleError(err?.response?.data?.detail || "Unable to apply rule.");
+      setClearRulesError(err?.response?.data?.detail || "Unable to clear shop rules.");
     } finally {
-      setRuleBusy(false);
+      setClearingRules(false);
     }
   }
 
@@ -522,19 +560,30 @@ export default function Settings() {
 
       <section className="card" style={{ maxWidth: 640 }}>
         <div className="card-head" style={{ flexWrap: "wrap", gap: 8 }}>
-          <div className="card-title">Shop Memory (Auto-Categorization)</div>
-          <button
-            type="button"
-            className="btn btn-outline btn-sm"
-            style={{ marginLeft: "auto" }}
-            onClick={handleSeedRules}
-            disabled={ruleBusy || !rulesMigrated}
-          >
-            Learn from my history
-          </button>
+          <div className="card-title">Shop Memory</div>
+          <div style={{ display: "flex", gap: 8, marginLeft: "auto", flexWrap: "wrap" }}>
+            <button
+              type="button"
+              className="btn btn-outline btn-sm"
+              onClick={handleSeedRules}
+              disabled={ruleBusy || !rulesMigrated}
+            >
+              Learn from my history
+            </button>
+            {rules.length > 0 && (
+              <button
+                type="button"
+                className="btn btn-danger btn-sm"
+                onClick={() => { setClearRulesError(""); setPendingClearRules(true); }}
+                disabled={ruleBusy}
+              >
+                Clear all
+              </button>
+            )}
+          </div>
         </div>
         <p style={{ margin: "0 0 14px", fontSize: 13.5, color: "var(--muted)" }}>
-          Remembered automatically whenever you categorize or edit a transaction, and applied before AI across Gmail alerts, Apple Pay shortcuts, Telegram, and statements.
+          Remembers each shop’s category for future auto-logged transactions (Gmail alerts, Apple Pay shortcuts, Telegram, and statements).
         </p>
 
         {!rulesMigrated && (
@@ -545,76 +594,107 @@ export default function Settings() {
         {ruleStatus && <div className="form-ok" role="status" style={{ marginBottom: 12 }}>{ruleStatus}</div>}
         {ruleError && <div className="form-error" role="alert" style={{ marginBottom: 12 }}>{ruleError}</div>}
 
-        <form onSubmit={handleSaveRule} style={{ display: "flex", gap: 8, flexWrap: "wrap", marginBottom: 14 }}>
-          <input
-            className="input"
-            type="text"
-            placeholder="Shop / keyword (e.g. fairprice)…"
-            aria-label="Merchant pattern"
-            value={ruleForm.merchant_key}
-            onChange={(e) => setRuleForm((f) => ({ ...f, merchant_key: e.target.value }))}
-            style={{ flex: "1 1 160px" }}
-          />
-          <select
-            className="select"
-            aria-label="Match type"
-            value={ruleForm.match_type}
-            onChange={(e) => setRuleForm((f) => ({ ...f, match_type: e.target.value }))}
-            style={{ width: "auto" }}
-          >
-            <option value="exact">Exact</option>
-            <option value="contains">Contains</option>
-          </select>
-          <input
-            className="input"
-            type="text"
-            placeholder="Clean name (optional)"
-            aria-label="Clean display name"
-            value={ruleForm.display_name}
-            onChange={(e) => setRuleForm((f) => ({ ...f, display_name: e.target.value }))}
-            style={{ flex: "1 1 140px" }}
-          />
-          <select
-            className="select"
-            aria-label="Rule category"
-            value={ruleForm.category}
-            onChange={(e) => setRuleForm((f) => ({ ...f, category: e.target.value }))}
-            style={{ width: "auto", minWidth: 130 }}
-            required
-          >
-            <option value="">Category…</option>
-            {categories.map((c) => <option key={c.id} value={c.name}>{c.name}</option>)}
-          </select>
-          {accounts.length > 0 && (
+        <form onSubmit={handleSaveRule} style={{ display: "flex", flexDirection: "column", gap: 8, marginBottom: 14 }}>
+          <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
+            <input
+              className="input"
+              type="text"
+              placeholder="Shop name (e.g. FairPrice, YouTrip)…"
+              aria-label="Shop name"
+              value={ruleForm.merchant_key}
+              onChange={(e) => setRuleForm((f) => ({ ...f, merchant_key: e.target.value }))}
+              style={{ flex: "1 1 180px" }}
+            />
             <select
               className="select"
-              aria-label="Rule default account"
-              value={ruleForm.default_account_id}
-              onChange={(e) => setRuleForm((f) => ({ ...f, default_account_id: e.target.value }))}
-              style={{ width: "auto" }}
+              aria-label="Rule category"
+              value={ruleForm.category}
+              onChange={(e) => setRuleForm((f) => ({ ...f, category: e.target.value }))}
+              style={{ width: "auto", minWidth: 150 }}
+              required
             >
-              <option value="">Account: any</option>
-              {accounts.map((a) => <option key={a.id} value={a.id}>{a.name}</option>)}
+              <option value="">Category…</option>
+              {expenseCategories.length > 0 && (
+                <optgroup label="Expenditure">
+                  {expenseCategories.map((c) => <option key={c.id} value={c.name}>{c.name}</option>)}
+                </optgroup>
+              )}
+              {incomeCategories.length > 0 && (
+                <optgroup label="Income">
+                  {incomeCategories.map((c) => <option key={c.id} value={c.name}>{c.name}</option>)}
+                </optgroup>
+              )}
+              <optgroup label="Transfers (excluded from spending)">
+                {TRANSFER_CATEGORIES.map((name) => <option key={name} value={name}>{name}</option>)}
+              </optgroup>
             </select>
+            <button
+              type="submit"
+              className="btn btn-primary btn-sm"
+              disabled={ruleBusy || !ruleForm.merchant_key.trim() || !ruleForm.category}
+            >
+              Save
+            </button>
+          </div>
+
+          <div>
+            <button
+              type="button"
+              className="btn btn-ghost btn-sm"
+              style={{ padding: "2px 6px", fontSize: 12, color: "var(--muted)" }}
+              onClick={() => setShowMoreRuleOpts((v) => !v)}
+            >
+              {showMoreRuleOpts ? "Hide options" : "More options"}
+            </button>
+          </div>
+
+          {showMoreRuleOpts && (
+            <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
+              <select
+                className="select"
+                aria-label="Match type"
+                value={ruleForm.match_type}
+                onChange={(e) => setRuleForm((f) => ({ ...f, match_type: e.target.value }))}
+                style={{ width: "auto" }}
+              >
+                <option value="exact">Exact match</option>
+                <option value="contains">Contains keyword</option>
+              </select>
+              <input
+                className="input"
+                type="text"
+                placeholder="Clean display name (optional)"
+                aria-label="Clean display name"
+                value={ruleForm.display_name}
+                onChange={(e) => setRuleForm((f) => ({ ...f, display_name: e.target.value }))}
+                style={{ flex: "1 1 150px" }}
+              />
+              {accounts.length > 0 && (
+                <select
+                  className="select"
+                  aria-label="Rule default account"
+                  value={ruleForm.default_account_id}
+                  onChange={(e) => setRuleForm((f) => ({ ...f, default_account_id: e.target.value }))}
+                  style={{ width: "auto" }}
+                >
+                  <option value="">Account: any</option>
+                  {accounts.map((a) => <option key={a.id} value={a.id}>{a.name}</option>)}
+                </select>
+              )}
+            </div>
           )}
-          <button
-            type="submit"
-            className="btn btn-primary btn-sm"
-            disabled={ruleBusy || !ruleForm.merchant_key.trim() || !ruleForm.category}
-          >
-            Save rule
-          </button>
         </form>
 
-        {rules.length > 0 && (
-          <label style={{ display: "inline-flex", alignItems: "center", gap: 6, fontSize: 12.5, color: "var(--muted)", marginBottom: 10, cursor: "pointer" }}>
-            <input
-              type="checkbox"
-              checked={renameOnApply}
-              onChange={(e) => setRenameOnApply(e.target.checked)}
-            />
-            Also rename past items when clicking “Apply to past”
-          </label>
+        {rules.length > 5 && (
+          <input
+            className="input"
+            type="search"
+            placeholder="Search remembered shops…"
+            aria-label="Search remembered shops"
+            value={ruleSearch}
+            onChange={(e) => setRuleSearch(e.target.value)}
+            style={{ marginBottom: 12 }}
+          />
         )}
 
         {rulesLoading ? (
@@ -623,35 +703,27 @@ export default function Settings() {
           </div>
         ) : rules.length === 0 ? (
           <div className="empty">
-            No shop rules yet. Edit any transaction’s category or click “Learn from my history” above.
+            No remembered shops yet. Edit any transaction’s category or click “Learn from my history” above.
           </div>
+        ) : filteredRules.length === 0 ? (
+          <div className="empty">No remembered shops match “{ruleSearch}”.</div>
         ) : (
-          rules.map((rule) => (
+          filteredRules.map((rule) => (
             <div className="row" key={rule.id} style={{ alignItems: "center", gap: 8 }}>
               <div style={{ minWidth: 0, flex: 1 }}>
-                <div className="row-name">
-                  {rule.display_name || rule.merchant_key}{" "}
-                  <span className="chip" style={{ fontSize: 11, marginLeft: 4 }}>{rule.category}</span>
+                <div className="row-name" style={{ display: "flex", alignItems: "center", flexWrap: "wrap", gap: 6 }}>
+                  <span>{rule.display_name || rule.merchant_key}</span>
+                  <span className="chip" style={{ fontSize: 11 }}>{rule.category}</span>
                   {rule.match_type === "contains" && (
-                    <span className="chip" style={{ fontSize: 11, marginLeft: 4 }}>contains</span>
+                    <span className="chip" style={{ fontSize: 11 }}>contains</span>
+                  )}
+                  {rule.default_account_id && accountById[rule.default_account_id] && (
+                    <span className="row-sub" style={{ fontSize: 11.5 }}>
+                      · {accountById[rule.default_account_id].name}
+                    </span>
                   )}
                 </div>
-                <div className="row-sub">
-                  Key: <code>{rule.merchant_key}</code>
-                  {rule.default_account_id && accountById[rule.default_account_id]
-                    ? ` · Account: ${accountById[rule.default_account_id].name}`
-                    : ""}
-                  {rule.hit_count ? ` · Seen ${rule.hit_count}×` : ""}
-                </div>
               </div>
-              <button
-                type="button"
-                className="btn btn-outline btn-sm"
-                onClick={() => handleApplyRule(rule)}
-                disabled={ruleBusy}
-              >
-                Apply to past
-              </button>
               <button
                 type="button"
                 className="btn btn-danger btn-sm"
@@ -669,8 +741,8 @@ export default function Settings() {
       <section className="card" style={{ maxWidth: 640 }}>
         <div className="card-head"><div className="card-title">Categories</div></div>
 
-        <form onSubmit={handleAdd} style={{ display: "flex", gap: 10, marginBottom: 20 }}>
-          <div style={{ flex: 1 }}>
+        <form onSubmit={handleAdd} style={{ display: "flex", gap: 8, flexWrap: "wrap", marginBottom: 20 }}>
+          <div style={{ flex: "1 1 200px" }}>
             <input
               className="input"
               type="text"
@@ -681,6 +753,16 @@ export default function Settings() {
             />
             {error && <p className="field-error" role="alert">{error}</p>}
           </div>
+          <select
+            className="select"
+            aria-label="Category type"
+            value={newType}
+            onChange={(e) => setNewType(e.target.value)}
+            style={{ width: "auto" }}
+          >
+            <option value="expense">Expenditure</option>
+            <option value="income">Income</option>
+          </select>
           <button type="submit" className="btn btn-primary" disabled={saving || !newName.trim()}>
             {saving ? "Adding…" : "Add"}
           </button>
@@ -694,20 +776,77 @@ export default function Settings() {
         ) : categories.length === 0 ? (
           <div className="empty">No categories yet. Add one above.</div>
         ) : (
-          categories.map((cat) => (
-            <div className="row" key={cat.id}>
-              <span className="chip">{cat.name}</span>
-              <button
-                type="button"
-                className="btn btn-danger btn-sm"
-                style={{ marginLeft: "auto" }}
-                onClick={() => { setDeleteError(""); setPendingDelete(cat); }}
-                aria-label={`Delete ${cat.name}`}
-              >
-                Delete
-              </button>
+          <div style={{ display: "flex", flexDirection: "column", gap: 18 }}>
+            <div>
+              <div style={{ fontSize: 12, fontWeight: 700, textTransform: "uppercase", letterSpacing: "0.05em", color: "var(--muted)", marginBottom: 6 }}>
+                Expenditure ({expenseCategories.length})
+              </div>
+              {expenseCategories.length === 0 ? (
+                <div className="empty">No expenditure categories yet.</div>
+              ) : (
+                expenseCategories.map((cat) => (
+                  <div className="row" key={cat.id} style={{ alignItems: "center", gap: 8 }}>
+                    <span className="chip">{cat.name}</span>
+                    <button
+                      type="button"
+                      className="btn btn-ghost btn-sm"
+                      style={{ marginLeft: "auto", fontSize: 12 }}
+                      onClick={() => handleSwitchCategoryType(cat)}
+                      disabled={switchingCatId === cat.id}
+                      aria-label={`Move ${cat.name} to Income`}
+                    >
+                      → Income
+                    </button>
+                    <button
+                      type="button"
+                      className="btn btn-danger btn-sm"
+                      onClick={() => { setDeleteError(""); setPendingDelete(cat); }}
+                      aria-label={`Delete ${cat.name}`}
+                    >
+                      Delete
+                    </button>
+                  </div>
+                ))
+              )}
             </div>
-          ))
+
+            <div>
+              <div style={{ fontSize: 12, fontWeight: 700, textTransform: "uppercase", letterSpacing: "0.05em", color: "var(--muted)", marginBottom: 6 }}>
+                Income ({incomeCategories.length})
+              </div>
+              {incomeCategories.length === 0 ? (
+                <div className="empty">No income categories yet.</div>
+              ) : (
+                incomeCategories.map((cat) => (
+                  <div className="row" key={cat.id} style={{ alignItems: "center", gap: 8 }}>
+                    <span className="chip">{cat.name}</span>
+                    <button
+                      type="button"
+                      className="btn btn-ghost btn-sm"
+                      style={{ marginLeft: "auto", fontSize: 12 }}
+                      onClick={() => handleSwitchCategoryType(cat)}
+                      disabled={switchingCatId === cat.id}
+                      aria-label={`Move ${cat.name} to Expenditure`}
+                    >
+                      → Expenditure
+                    </button>
+                    <button
+                      type="button"
+                      className="btn btn-danger btn-sm"
+                      onClick={() => { setDeleteError(""); setPendingDelete(cat); }}
+                      aria-label={`Delete ${cat.name}`}
+                    >
+                      Delete
+                    </button>
+                  </div>
+                ))
+              )}
+            </div>
+
+            <div className="row-sub" style={{ fontSize: 12.5 }}>
+              <strong>Transfer</strong> and <strong>Investment</strong> are built-in transfer types excluded from Spending &amp; Budgets and managed under Accounts &amp; Liabilities.
+            </div>
+          </div>
         )}
       </section>
 
@@ -731,6 +870,17 @@ export default function Settings() {
         error={revokeError}
         onConfirm={confirmRevokeToken}
         onCancel={() => { setPendingRevoke(null); setRevokeError(""); }}
+      />
+
+      <ConfirmDialog
+        open={pendingClearRules}
+        title="Clear all remembered shops?"
+        body="All saved shop rules will be removed. Existing transactions won't be changed, and you can re-learn from your history anytime."
+        confirmLabel="Clear all"
+        busy={clearingRules}
+        error={clearRulesError}
+        onConfirm={confirmClearRules}
+        onCancel={() => { setPendingClearRules(false); setClearRulesError(""); }}
       />
     </>
   );

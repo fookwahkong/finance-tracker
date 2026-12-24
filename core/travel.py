@@ -124,10 +124,12 @@ def transactions_for_group(
     exclude_transfers: bool = True,
 ) -> list[dict]:
     """Return all transactions belonging to `group`, honoring include/exclude overrides."""
+    from core.accounts import is_transfer_tx
+
     modes = override_map(overrides)
     result = []
     for tx in transactions:
-        if exclude_transfers and tx.get("tx_type") == "transfer":
+        if exclude_transfers and is_transfer_tx(tx):
             continue
         if belongs_to_group(tx, group, modes):
             result.append(tx)

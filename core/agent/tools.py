@@ -17,6 +17,7 @@ from core.accounts import (
     cash_for_month,
     compute_account_balances,
     compute_net_worth_summary,
+    is_transfer_tx,
     net_flow_map,
     reconcile_subscriptions,
 )
@@ -513,7 +514,7 @@ def _search_transactions(
     total_income = Decimal("0")
 
     for tx in rows:
-        if not include_transfers and tx.get("tx_type") == "transfer":
+        if not include_transfers and is_transfer_tx(tx):
             continue
         if query_lc:
             haystack = " ".join(

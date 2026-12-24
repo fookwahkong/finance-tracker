@@ -62,7 +62,15 @@ def validate_transaction(data, known_categories: list[str]) -> TransactionCreate
         raise ValidationError(f"Item too long (max {MAX_ITEM_LEN} characters).")
     tx.item = item
 
-    if not tx.category or tx.category not in known_categories:
+    cat_clean = (tx.category or "").strip()
+    cat_lc = cat_clean.lower()
+    if cat_lc == "transfer":
+        tx.category = "Transfer"
+        tx.tx_type = "transfer"
+    elif cat_lc == "investment":
+        tx.category = "Investment"
+        tx.tx_type = "transfer"
+    elif not cat_clean or cat_clean not in known_categories:
         tx.category = DEFAULT_CATEGORY
 
     return tx

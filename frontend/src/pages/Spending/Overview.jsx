@@ -5,9 +5,9 @@ import {
 } from "../../api/client";
 import { createClaim, linkCredit, settleClaim, reopenClaim, deleteClaim } from "../../api/claims";
 import { getAccounts } from "../../api/accounts";
-import { getMerchantRules, applyMerchantRule } from "../../api/merchantRules";
+import { getMerchantRules } from "../../api/merchantRules";
 import { money, signed, sgd, signedForeign, currentMonth, colorFor, donutGradient } from "../../lib/format";
-import { emojiFor } from "../../lib/categories";
+import { emojiFor, categoryType, isTransferCategory, isTransferTx, TRANSFER_CATEGORIES } from "../../lib/categories";
 import { monthPeriod, yearsInData } from "../../lib/aggregate";
 import { matchMerchantRule } from "../../lib/merchants";
 import { applyClaimAdjustments, receivedTotal, variance, allocatedByCredit, claimCreatePayload, linksForClaims, participantBalance, participantsForClaim } from "../../lib/claims";
@@ -77,6 +77,20 @@ export default function Overview({
     [accounts],
   );
 
+  const expenseCategories = useMemo(
+    () => categories.filter((c) => !isTransferCategory(c.name) && categoryType(c) === "expense"),
+    [categories],
+  );
+  const incomeCategories = useMemo(
+    () => categories.filter((c) => !isTransferCategory(c.name) && categoryType(c) === "income"),
+    [categories],
+  );
+
+  function categoriesForSign(isIncome) {
+    const primary = isIncome ? incomeCategories : expenseCategories;
+    return primary.length > 0 ? primary : categories.filter((c) => !isTransferCategory(c.name));
+  }
+
   function refreshRules() {
     getMerchantRules()
       .then((res) => setMerchantRules(res?.rules || []))
@@ -112,8 +126,6 @@ export default function Overview({
   const [confirmBusy, setConfirmBusy] = useState(false);
   const [confirmError, setConfirmError] = useState("");
   const [undoToast, setUndoToast] = useState(null);
-  const [applyToast, setApplyToast] = useState(null);
-  const [applyingBulk, setApplyingBulk] = useState(false);
 
   // Compact Quick-Add bar state (expense by default, zero-latency merchant autocomplete)
   const [quick, setQuick] = useState(() => ({
@@ -155,9 +167,13 @@ export default function Overview({
     const date = String(t.date || "").slice(0, 10);
     return date >= activePeriod.start && date <= activePeriod.end;
   });
+  const nonTransferTransactions = useMemo(
+    () => transactions.filter((t) => !isTransferTx(t)),
+    [transactions],
+  );
   const monthTx = useMemo(
-    () => transactions.filter(inPeriod),
-    [transactions, activePeriod, isInPeriod],
+    () => nonTransferTransactions.filter(inPeriod),
+    [nonTransferTransactions, activePeriod, isInPeriod],
   );
 
   const creditAllocations = useMemo(
@@ -165,13 +181,13 @@ export default function Overview({
     [claimLinks]
   )
 
-  const availableCredits = useMemo(() => transactions
+  const availableCredits = useMemo(() => nonTransferTransactions
     .filter((transaction) => Number(transaction.amount) > 0)
     .map((transaction) => ({
       ...transaction,
       available: Math.round((Number(transaction.amount) - (creditAllocations[transaction.id] || 0)) * 100) / 100,
     }))
-    .filter((transaction) => transaction.available > 0), [transactions, creditAllocations]);
+    .filter((transaction) => transaction.available > 0), [nonTransferTransactions, creditAllocations]);
 
   const claimByDebit = useMemo(() => {
     const map = {};
@@ -184,8 +200,8 @@ export default function Overview({
   // claimed debit's magnitude already reflects what's been reimbursed, and
   // a claimed credit's magnitude already reflects what's not real income.
   const adjustedTransactions = useMemo(
-    () => applyClaimAdjustments(transactions, claims, claimLinks),
-    [transactions, claims, claimLinks],
+    () => applyClaimAdjustments(nonTransferTransactions, claims, claimLinks),
+    [nonTransferTransactions, claims, claimLinks],
   );
   const adjustedMonthTx = useMemo(
     () => adjustedTransactions.filter(inPeriod),
@@ -208,14 +224,14 @@ export default function Overview({
   const isSearching = normalizedQuery.length > 0;
 
   const filtered = useMemo(() => {
-    const base = isSearching ? transactions : monthTx;
+    const base = isSearching ? nonTransferTransactions : monthTx;
     return base.filter((t) => {
       if (catFilter !== "all" && (t.category || "Uncategorized") !== catFilter) return false;
       if (!isSearching) return true;
       const haystack = `${t.item || ""} ${t.category || ""} ${t.source || ""} ${methodLabel(t.source)} ${t.date || ""}`.toLowerCase();
       return haystack.includes(normalizedQuery);
     });
-  }, [transactions, monthTx, catFilter, isSearching, normalizedQuery]);
+  }, [nonTransferTransactions, monthTx, catFilter, isSearching, normalizedQuery]);
 
   const catRows = useMemo(() => {
     // Money Out and Money In are computed independently per category, from
@@ -226,7 +242,7 @@ export default function Overview({
     const spend = {};
     const income = {};
     adjustedMonthTx.forEach((t) => {
-      if (t.tx_type === "transfer") return;
+      if (isTransferTx(t)) return;
       const name = t.category || "Uncategorized";
       if (t.amount < 0) spend[name] = (spend[name] || 0) + (-t.amount);
       else if (t.amount > 0) income[name] = (income[name] || 0) + Number(t.amount);
@@ -308,32 +324,12 @@ export default function Overview({
     setAdding(true);
   }
 
-  function maybeShowApplyToast(saved) {
-    if (saved?.learned_rule && Number(saved.similar_count || 0) > 0) {
-      setApplyToast({
-        rule: saved.learned_rule,
-        count: saved.similar_count,
-      });
-    }
-  }
-
-  async function runApplySimilar(renameItems = false) {
-    if (!applyToast?.rule || applyingBulk) return;
-    setApplyingBulk(true);
-    try {
-      const res = await applyMerchantRule(applyToast.rule.id, { rename_items: renameItems });
-      setApplyToast(null);
-      onChanged?.();
-      refreshRules();
+  function notifyIfTransfer(saved) {
+    if (saved && isTransferTx(saved)) {
       setUndoToast({
-        message: `Updated ${res.updated} past transaction${res.updated === 1 ? "" : "s"} to ${applyToast.rule.category}.`,
+        message: `Moved “${saved.item}” to Accounts (${saved.category || "Transfer"}) — excluded from Spending.`,
         snapshot: null,
       });
-    } catch {
-      setApplyToast(null);
-      setUndoToast({ message: "Could not apply rule to past transactions.", snapshot: null });
-    } finally {
-      setApplyingBulk(false);
     }
   }
 
@@ -383,7 +379,7 @@ export default function Overview({
       }));
       onChanged?.();
       refreshRules();
-      maybeShowApplyToast(saved);
+      notifyIfTransfer(saved);
       quickItemRef.current?.focus();
     } catch (err) {
       const detail = err?.response?.data?.detail;
@@ -420,7 +416,7 @@ export default function Overview({
       const saved = await updateTransaction(tx.id, patch);
       onChanged?.();
       refreshRules();
-      maybeShowApplyToast(saved);
+      notifyIfTransfer(saved);
     } catch {
       setUndoToast({ message: "Unable to save inline edit.", snapshot: null });
     } finally {
@@ -450,7 +446,7 @@ export default function Overview({
       resetForm();
       onChanged();
       refreshRules();
-      maybeShowApplyToast(saved);
+      notifyIfTransfer(saved);
     } catch (err) {
       const detail = err?.response?.data?.detail;
       setSubmitError(typeof detail === "string" ? detail : "Unable to save transaction. Check the API connection and try again.");
@@ -717,7 +713,12 @@ export default function Overview({
           style={{ width: "auto", minWidth: 125 }}
         >
           <option value="">{quick.matchedRule ? `Auto: ${quick.matchedRule.category}` : "Category…"}</option>
-          {categories.map((c) => <option key={c.id} value={c.name}>{c.name}</option>)}
+          {categoriesForSign(quick.isIncome).map((c) => <option key={c.id} value={c.name}>{c.name}</option>)}
+          <optgroup label="Transfers (moves to Accounts)">
+            {TRANSFER_CATEGORIES.filter((t) => !quick.isIncome || t === "Transfer").map((t) => (
+              <option key={t} value={t}>{t}</option>
+            ))}
+          </optgroup>
         </select>
         {accounts.length > 0 && (
           <select
@@ -801,7 +802,10 @@ export default function Overview({
                   <label className="field-label" htmlFor="tx-category">Category</label>
                   <select id="tx-category" className="select" value={form.category} onChange={(e) => setForm({ ...form, category: e.target.value })}>
                     <option value="">None</option>
-                    {categories.map((c) => <option key={c.id} value={c.name}>{c.name}</option>)}
+                    {categoriesForSign(Number(form.amount) > 0).map((c) => <option key={c.id} value={c.name}>{c.name}</option>)}
+                    <optgroup label="Transfers (moves to Accounts)">
+                      {TRANSFER_CATEGORIES.map((t) => <option key={t} value={t}>{t}</option>)}
+                    </optgroup>
                   </select>
                 </div>
                 <div className="field">
@@ -995,7 +999,12 @@ export default function Overview({
                                   style={{ padding: "2px 6px", fontSize: 12, width: "auto" }}
                                 >
                                   <option value="">Uncategorized</option>
-                                  {categories.map((c) => <option key={c.id} value={c.name}>{c.name}</option>)}
+                                  {categoriesForSign(income).map((c) => <option key={c.id} value={c.name}>{c.name}</option>)}
+                                  <optgroup label="Transfers (moves to Accounts)">
+                                    {TRANSFER_CATEGORIES.filter((tr) => !income || tr === "Transfer").map((tr) => (
+                                      <option key={tr} value={tr}>{tr}</option>
+                                    ))}
+                                  </optgroup>
                                 </select>
                               ) : (
                                 <button
@@ -1225,18 +1234,10 @@ export default function Overview({
       />
 
       <Toast
-        message={
-          applyToast
-            ? `Remembered “${applyToast.rule.display_name || applyToast.rule.merchant_key}” → ${applyToast.rule.category}`
-            : undoToast?.message
-        }
-        actionLabel={
-          applyToast
-            ? (applyingBulk ? "Applying…" : `Apply to ${applyToast.count} past`)
-            : (undoToast?.snapshot ? "Undo" : undefined)
-        }
-        onAction={applyToast ? () => runApplySimilar(false) : undoDelete}
-        onDismiss={() => { setApplyToast(null); setUndoToast(null); }}
+        message={undoToast?.message}
+        actionLabel={undoToast?.snapshot ? "Undo" : undefined}
+        onAction={undoDelete}
+        onDismiss={() => setUndoToast(null)}
       />
     </>
   );

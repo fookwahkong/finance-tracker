@@ -7,6 +7,7 @@ const getTransactions = vi.fn().mockResolvedValue([]);
 vi.mock("../api/client", () => ({
   getBudgets: (...args) => getBudgets(...args),
   getTransactions: (...args) => getTransactions(...args),
+  getCategories: vi.fn().mockResolvedValue([]),
   upsertBudget: vi.fn(),
   getSavings: vi.fn().mockResolvedValue({ goals: [], contributions: [] }),
   syncSavings: vi.fn().mockResolvedValue({ goals: [], contributions: [] }),

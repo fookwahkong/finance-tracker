@@ -1,5 +1,6 @@
 from decimal import Decimal
 
+from core.accounts import is_transfer_tx
 from core.money import round_money, to_decimal
 
 
@@ -8,7 +9,7 @@ def monthly_summary(transactions: list[dict]) -> dict:
     total_expenses = Decimal("0")
     breakdown_dec: dict[str, Decimal] = {}
     for t in transactions:
-        if t.get("tx_type") == "transfer":
+        if is_transfer_tx(t):
             continue
         amt = to_decimal(t["amount"])
         if amt > 0:
