@@ -24,6 +24,13 @@ const travelMocks = vi.hoisted(() => ({
   clearTravelOverride: vi.fn().mockResolvedValue({}),
 }));
 vi.mock("../api/travel", () => travelMocks);
+vi.mock("../api/accounts", () => ({
+  getAccounts: vi.fn().mockResolvedValue({ accounts: [], snapshots: [], migrated: true }),
+}));
+vi.mock("../api/merchantRules", () => ({
+  getMerchantRules: vi.fn().mockResolvedValue({ rules: [], migrated: true }),
+  applyMerchantRule: vi.fn().mockResolvedValue({ updated: 0 }),
+}));
 
 import Travel from "./Travel";
 

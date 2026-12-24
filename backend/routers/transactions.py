@@ -4,6 +4,7 @@ from fastapi import APIRouter, Depends, HTTPException
 from supabase import Client
 
 from backend.deps import get_db
+from core.merchants import find_similar_transactions, learn_merchant_rule
 from core.models import TransactionCreate, TransactionUpdate
 from core.validation import validate_transaction
 
@@ -45,6 +46,31 @@ def _fx_unavailable(currency: str, exc: Exception) -> HTTPException:
     )
 
 
+def _learn_and_count(db: Client, row: dict) -> tuple[dict | None, int]:
+    if row.get("tx_type") == "transfer":
+        return None, 0
+    rule = learn_merchant_rule(
+        db,
+        item=row.get("item") or "",
+        category=row.get("category"),
+        account_id=row.get("account_id"),
+    )
+    if not rule:
+        return None, 0
+    try:
+        similar = find_similar_transactions(
+            db,
+            merchant_key=rule["merchant_key"],
+            exclude_tx_id=row.get("id"),
+            target_category=rule.get("category"),
+            target_account_id=rule.get("default_account_id"),
+            match_type=rule.get("match_type") or "exact",
+        )
+        return rule, len(similar)
+    except Exception:
+        return rule, 0
+
+
 @router.post("", status_code=201)
 def create_transaction(tx: TransactionCreate, db: Client = Depends(get_db)):
     try:
@@ -53,8 +79,15 @@ def create_transaction(tx: TransactionCreate, db: Client = Depends(get_db)):
         raise _fx_unavailable(tx.currency, exc) from exc
     payload = validated.model_dump()
     payload["date"] = payload["date"].isoformat()
+    if payload.get("account_id") is None:
+        payload.pop("account_id", None)
     result = db.table("transactions").insert(payload).execute()
-    return result.data[0]
+    row = dict(result.data[0])
+    rule, similar_count = _learn_and_count(db, row)
+    if rule:
+        row["learned_rule"] = rule
+        row["similar_count"] = similar_count
+    return row
 
 
 @router.put("/{tx_id}")
@@ -62,7 +95,9 @@ def update_transaction(tx_id: str, tx: TransactionUpdate, db: Client = Depends(g
     existing = db.table("transactions").select("*").eq("id", tx_id).execute().data
     if not existing:
         raise HTTPException(status_code=404, detail="Transaction not found")
-    provided = {k: v for k, v in tx.model_dump().items() if v is not None}
+    # Honor explicitly provided fields (including explicit None to clear account_id/source).
+    dumped = tx.model_dump()
+    provided = {k: dumped[k] for k in tx.model_fields_set}
     merged = {**existing[0], **provided}
     try:
         validated = validate_transaction(merged, _known_categories(db))
@@ -79,7 +114,13 @@ def update_transaction(tx_id: str, tx: TransactionUpdate, db: Client = Depends(g
     result = db.table("transactions").update(payload).eq("id", tx_id).execute()
     if not result.data:
         raise HTTPException(status_code=404, detail="Transaction not found")
-    return result.data[0]
+    row = dict(result.data[0])
+    if payload_keys & {"category", "item", "account_id"}:
+        rule, similar_count = _learn_and_count(db, row)
+        if rule:
+            row["learned_rule"] = rule
+            row["similar_count"] = similar_count
+    return row
 
 
 @router.delete("/{tx_id}", status_code=204)

@@ -70,4 +70,18 @@ describe("AssistantWidget", () => {
     const notice = await screen.findByText(/rate limited/i);
     expect(notice.closest(".assistant-msg").className).toMatch(/rate-limited/);
   });
+
+  it("sends a prompt when clicking a quick-prompt chip", async () => {
+    sendAgentChat.mockResolvedValue({
+      reply: "Your net worth is **S$42,000**.",
+      history: [],
+    });
+    render(<AssistantWidget />);
+    fireEvent.click(screen.getByRole("button", { name: /open assistant/i }));
+
+    fireEvent.click(screen.getByRole("button", { name: /what's my net worth\?/i }));
+
+    await waitFor(() => expect(sendAgentChat).toHaveBeenCalledWith("What's my net worth?", []));
+    expect(await screen.findByText("S$42,000")).toBeInTheDocument();
+  });
 });

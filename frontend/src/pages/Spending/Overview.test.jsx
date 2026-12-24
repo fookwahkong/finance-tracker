@@ -14,6 +14,13 @@ vi.mock("../../api/client", () => ({
   createTransaction: vi.fn(), updateTransaction: vi.fn(), deleteTransaction: vi.fn(),
 }));
 vi.mock("../../api/claims", () => apiMocks);
+vi.mock("../../api/accounts", () => ({
+  getAccounts: vi.fn().mockResolvedValue({ accounts: [], snapshots: [], migrated: true }),
+}));
+vi.mock("../../api/merchantRules", () => ({
+  getMerchantRules: vi.fn().mockResolvedValue({ rules: [], migrated: true }),
+  applyMerchantRule: vi.fn().mockResolvedValue({ updated: 0 }),
+}));
 
 import Overview from "./Overview";
 

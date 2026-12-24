@@ -97,6 +97,44 @@ def compute_net_worth_summary(
     }
 
 
+def _next_month(month: str) -> str:
+    year, mon = int(month[:4]), int(month[5:7])
+    if mon == 12:
+        return f"{year + 1:04d}-01"
+    return f"{year:04d}-{mon + 1:02d}"
+
+
+def net_flow_map(transactions: list[dict]) -> dict[str, Decimal]:
+    """Compute signed monthly net cash flow (`income - spending`) skipping transfers."""
+    flows: dict[str, Decimal] = {}
+    for tx in transactions:
+        if tx.get("tx_type") == "transfer":
+            continue
+        month = str(tx.get("date") or "")[:7]
+        if len(month) != 7:
+            continue
+        flows[month] = flows.get(month, Decimal("0")) + to_decimal(tx.get("amount", 0))
+    return flows
+
+
+def cash_for_month(
+    anchors: list[dict],
+    flow_map: dict[str, Decimal],
+    target_month: str,
+) -> float | None:
+    """Mirror frontend/src/lib/aggregate.js:cashForMonth using Decimal math."""
+    eligible = [a for a in anchors if str(a.get("month") or "") <= target_month]
+    if not eligible:
+        return None
+    latest = max(eligible, key=lambda a: a["month"])
+    cash = to_decimal(latest.get("cash", 0))
+    cursor = latest["month"]
+    while cursor < target_month:
+        cursor = _next_month(cursor)
+        cash += flow_map.get(cursor, Decimal("0"))
+    return round_money(cash)
+
+
 def _tokens(text: str) -> set[str]:
     return {w for w in re.findall(r"[a-z0-9]+", (text or "").lower()) if len(w) >= 3}
 

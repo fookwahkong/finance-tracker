@@ -24,6 +24,63 @@ def user_client(jwt: str) -> Client:
     return client
 
 
+class _ScopedTable:
+    """Table query proxy that injects `user_id` scoping on every operation."""
+
+    def __init__(self, table, user_id: str):
+        self._table = table
+        self._user_id = user_id
+
+    def select(self, *args, **kwargs):
+        return self._table.select(*args, **kwargs).eq("user_id", self._user_id)
+
+    def update(self, *args, **kwargs):
+        return self._table.update(*args, **kwargs).eq("user_id", self._user_id)
+
+    def delete(self, *args, **kwargs):
+        return self._table.delete(*args, **kwargs).eq("user_id", self._user_id)
+
+    def insert(self, data, *args, **kwargs):
+        if isinstance(data, list):
+            scoped = [{**row, "user_id": self._user_id} for row in data]
+        elif isinstance(data, dict):
+            scoped = {**data, "user_id": self._user_id}
+        else:
+            scoped = data
+        return self._table.insert(scoped, *args, **kwargs)
+
+    def upsert(self, data, *args, **kwargs):
+        if isinstance(data, list):
+            scoped = [{**row, "user_id": self._user_id} for row in data]
+        elif isinstance(data, dict):
+            scoped = {**data, "user_id": self._user_id}
+        else:
+            scoped = data
+        return self._table.upsert(scoped, *args, **kwargs)
+
+
+class ScopedDB:
+    """Service-role client wrapper strictly scoped to a single `user_id`."""
+
+    def __init__(self, client: Client, user_id: str):
+        if not user_id or not isinstance(user_id, str):
+            raise ValueError("user_id is required for ScopedDB")
+        self._client = client
+        self._user_id = user_id
+
+    @property
+    def user_id(self) -> str:
+        return self._user_id
+
+    def table(self, name: str):
+        return _ScopedTable(self._client.table(name), self._user_id)
+
+
+def scoped_client(user_id: str) -> ScopedDB:
+    """Return a service-role client strictly isolated to `user_id`."""
+    return ScopedDB(service_client, user_id)
+
+
 def ping() -> bool:
     """Lightweight readiness check: can we reach Supabase?"""
     try:

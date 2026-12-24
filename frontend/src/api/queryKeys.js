@@ -11,5 +11,7 @@ export const queryKeys = {
   travelGroups: ["travelGroups"],
   investTransactions: ["investTransactions"],
   accounts: ["accounts"],
+  apiTokens: ["apiTokens"],
+  merchantRules: ["merchantRules"],
   fx: (base, target) => ["fx", base, target],
 };
